@@ -1,0 +1,33 @@
+name: 'Check Commit Messages for Issue Key'
+on:
+  pull_request:
+    types: [opened, synchronize, edited]
+jobs:
+  check-commit-message:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate commit messages
+        run: |
+          set -euo pipefail
+          regex="FAM-[0-9]+"
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+          # Get all commits in the PR (including merges)
+          commit_list=$(git rev-list $base_sha..$head_sha)
+          echo "Commits to check: $commit_list"
+          if [ -z "$commit_list" ]; then
+            echo "ERROR: No commits found between $base_sha and $head_sha. This usually means the base branch is not an ancestor of the head branch, or the PR is empty. Please check your PR setup."
+            exit 1
+          fi
+          for sha in $commit_list; do
+            msg=$(git log -1 --pretty=%B $sha)
+            if ! [[ $msg =~ $regex ]]; then
+              echo "Commit $sha does not contain a valid issue key! "
+              exit 1
+            fi
+          done

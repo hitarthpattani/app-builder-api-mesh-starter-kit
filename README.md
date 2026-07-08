@@ -1,0 +1,147 @@
+# Adobe API Mesh
+
+API Mesh enables developers to integrate third-party APIs with other Adobe products, like App Builder, Adobe IO Gateway, or other serverless technologies.
+
+Use this repo to bootstrap Adobe API Mesh development with ease — to build, test, and maintain meshes locally and in GitHub Codespaces.
+
+## Getting started
+
+1. Clone the repo and install dependencies (this also runs `prepare`/`husky`, wiring up the git hooks below):
+   ```
+   npm install
+   ```
+2. Copy `.env.example` to `.env` and fill in the values (Commerce endpoint, storefront origin, IMS S2S client id/secret):
+   ```
+   cp .env.example .env
+   ```
+3. Leave `secrets.yaml` as-is — its `$VAR` placeholders resolve from the `.env` values you just filled in; you don't edit this file for local dev.
+4. Start the local mesh dev server (builds `src/` to `dist/` first):
+   ```
+   npm start
+   ```
+5. Open `http://localhost:5000/graphql` and try the sample query:
+   ```graphql
+   query {
+     helloWorld
+   }
+   ```
+
+From here, add a resolver/schema (see "Key directories" below), register it in `mesh.json`, and re-run `npm start`.
+
+## Directory structure
+
+`tests/` mirrors `src/` 1:1 (Jest + ts-jest). `scripts/build/index.ts` is the build (see "How the build works" below); `scripts/k6TestScript/` is the performance test (see "Performance testing"). `.github/workflows/` holds CI/CD (see "GitHub workflows"). Everything else of note is covered in the tables below — intentionally not duplicated as a file tree here, since that goes stale the moment a file is added or removed.
+
+### Key directories
+
+| Directory             | Purpose                                                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/schemas/`        | Additional GraphQL SDL merged into the mesh via `additionalTypeDefs` — new types/fields that don't come from an upstream source.                                                                                                                       |
+| `src/resolvers/`      | Resolver implementations for the queries/mutations declared in `src/schemas/` (or fields added to an upstream source's types), merged via `additionalResolvers`. One subdirectory per resolver, each with its own `index.ts` (+ `types.ts` as needed). |
+| `src/hooks/`          | Mesh lifecycle hooks (e.g. `beforeAll`) — cross-cutting logic that runs around every request, such as authenticating against an upstream API and forwarding a token as a header.                                                                       |
+| `src/helpers/`        | Shared, resolver/hook-agnostic utilities (e.g. an HTTP client) that multiple resolvers or hooks can import. Not compiled as standalone entry points — see below.                                                                                       |
+| `src/global-types.ts` | The shared type surface for the mesh runtime (`MeshLogger`, `MeshState`, `HookContext`, `ResolverContext`, `HookResponse`). Import from here rather than redefining these shapes per resolver/hook.                                                    |
+
+### Key files
+
+| File           | Purpose                                                                                                                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mesh.json`    | The mesh config. Declares upstream sources, lifecycle hooks, `additionalTypeDefs`/`additionalResolvers` (pointing at compiled `dist/` output), CORS, and response caching.                                           |
+| `.env`         | Your local values for the variables referenced in `mesh.json`/`secrets.yaml` (endpoints, IMS credentials, etc.). Copy `.env.example` to get started. Git-ignored.                                                    |
+| `secrets.yaml` | Maps mesh secret names to `$VAR` references resolved from `.env` at runtime via `context.secrets`. Holds no real values itself, so it's safe to commit — don't replace the `$VAR` placeholders with literal secrets. |
+
+## How the build works
+
+`npm run build` (`scripts/build/index.ts`) auto-discovers entry points — you don't need to register new resolvers/hooks/schemas anywhere except `mesh.json`:
+
+- Every `.ts` file directly under `src/resolvers/` or `src/hooks/` is an entry point.
+- Every `index.ts` nested inside those directories (e.g. `src/hooks/beforeAll/commerceApiAuth/index.ts`) is also an entry point.
+- Any other `.ts` file (e.g. a sibling `types.ts`) is treated as a helper and gets bundled in when imported — it is not compiled standalone.
+- Each entry point is bundled with esbuild (CJS, Node 18 target) into a mirrored path under `dist/`.
+- `.graphql` files under `src/schemas/` are copied as-is into `dist/schemas/`.
+
+After adding a new resolver/hook/schema file, reference its compiled `dist/...` path in `mesh.json`'s `additionalResolvers` / `additionalTypeDefs`.
+
+## npm scripts
+
+| Script                                                      | Command                                                                            | Notes                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run build`                                             | `tsx scripts/build/index.ts`                                                       | Compiles `src/` to `dist/` once. Must run (or run implicitly via one of the scripts below) before anything that reads `mesh.json`, since it references `./dist/...` paths.                                                                                              |
+| `npm run watch`                                             | `tsx scripts/build/index.ts --watch`                                               | Same as `build`, but rebuilds on file change.                                                                                                                                                                                                                           |
+| `npm run typecheck`                                         | `tsc -p tsconfig.src.json`                                                         | Type-checks `src/`. Does not require a build.                                                                                                                                                                                                                           |
+| `npm run typecheck:scripts`                                 | `tsc -p scripts/tsconfig.json`                                                     | Type-checks `scripts/` (build script, k6 test script).                                                                                                                                                                                                                  |
+| `npm run lint` / `npm run lint:fix`                         | `eslint .`                                                                         | Lints the whole repo; `:fix` auto-fixes.                                                                                                                                                                                                                                |
+| `npm run format` / `npm run format:check`                   | `prettier --write .` / `prettier --check .`                                        | Formats or checks formatting for the whole repo.                                                                                                                                                                                                                        |
+| `npm test` / `npm run test:watch` / `npm run test:coverage` | `jest`                                                                             | Runs the Jest suite under `tests/`, in watch mode, or with coverage. Does not require a build.                                                                                                                                                                          |
+| `npm start`                                                 | `npm run build && aio api-mesh run mesh.json --secrets secrets.yaml`               | Builds, then starts the local mesh dev server (watch mode).                                                                                                                                                                                                             |
+| `npm run debug`                                             | `npm run build && aio api-mesh run mesh.json --secrets secrets.yaml --debug`       | Same as `start`, with the Node debugger attached (see `.vscode/launch.json`).                                                                                                                                                                                           |
+| `npm run create`                                            | `npm run build && aio api-mesh:create mesh.json --env .env --secrets secrets.yaml` | Builds, then creates a new hosted mesh from `mesh.json`. Run once per environment.                                                                                                                                                                                      |
+| `npm run update`                                            | `npm run build && aio api-mesh:update mesh.json --env .env --secrets secrets.yaml` | Builds, then pushes `mesh.json` changes to an existing hosted mesh.                                                                                                                                                                                                     |
+| `npm run status`                                            | `aio api-mesh:status`                                                              | Checks the hosted mesh's provisioning status. No build needed.                                                                                                                                                                                                          |
+| `npm run delete`                                            | `aio api-mesh:delete`                                                              | Deletes the hosted mesh. No build needed.                                                                                                                                                                                                                               |
+| `npm run test:mesh:perf`                                    | `esbuild scripts/k6TestScript/index.ts ... && k6 run ...`                          | Bundles and runs the k6 performance test (see below). Requires `k6` installed locally.                                                                                                                                                                                  |
+| `npm run coverage:comment`                                  | `tsx scripts/coverageReportComment/index.ts`                                       | Posts the Jest coverage summary (and any uncovered lines) as a PR comment via `gh`. Requires `coverage/coverage-summary.json`/`coverage-final.json` (run `test:coverage` first) plus `GH_TOKEN`/`GITHUB_TOKEN` and `PR_NUMBER` env vars — a no-op locally without them. |
+| `npm run setupTelemetry`                                    | writes `~/.config/aio`                                                             | Opts out of `aio` CLI telemetry. Used by `devcontainer:setup`.                                                                                                                                                                                                          |
+| `npm run devcontainer:setup`                                | `npm run setupTelemetry & aio plugins:install ...`                                 | Post-create step for Codespaces/dev containers — installs the API Mesh CLI plugin. Not meant to be run manually.                                                                                                                                                        |
+| `npm run prepare`                                           | `husky`                                                                            | Installs the git hooks below. Runs automatically on `npm install`.                                                                                                                                                                                                      |
+| `npm run validate:commit-msg`                               | `tsx scripts/validateCommitMessage/index.ts`                                       | Validates a commit message contains a `FAM-\d+` issue key. Called by the `commit-msg` git hook with the message file path; run with no args to check the last commit instead.                                                                                           |
+
+`build`, `create`, `update`, `start`, and `debug` already run `npm run build` internally, so they work standalone. If you instead call the underlying `aio api-mesh ...` command directly (e.g. `npx aio api-mesh run mesh.json` for non-watch mode, or with `--debug` for non-watch debug mode), make sure to run `npm run build` first — otherwise the `./dist/...` paths `mesh.json` points at won't exist yet.
+
+### Git hooks
+
+Installed by `npm run prepare` (runs automatically on `npm install`):
+
+| Hook                | What it runs                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `.husky/pre-commit` | `npx lint-staged` — lints/formats staged files.                                                                     |
+| `.husky/commit-msg` | `npm run validate:commit-msg` — rejects commits without a `FAM-\d+` issue key.                                      |
+| `.husky/pre-push`   | Runs `typecheck`, `typecheck:scripts`, `lint`, `format:check`, `test:coverage`, and `build` before allowing a push. |
+
+## Performance testing
+
+`scripts/k6TestScript/index.ts` is a k6 load-test script exercising:
+
+- `helloWorld` — the sample query defined in this repo
+- `storeConfig` — a Commerce field available for free through the `AdobeCommerceAPI` passthrough source (works once `COMMERCE_ENDPOINT` points at a real, reachable Commerce instance)
+
+Run it with:
+
+```
+npm run test:mesh:perf -- -e ENDPOINT=http://localhost:5000/graphql
+npm run test:mesh:perf -- -e ENDPOINT=https://edge-graph.adobe.io/api/<mesh-id>/graphql -e STORE=default
+```
+
+Add real load-testing scenarios here as you add resolvers/schemas that extend the mesh.
+
+## GitHub workflows
+
+| Workflow                                     | Trigger                       | What it does                                                                                                                                                                                                         |
+| -------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/pr-checks.yml`            | Every pull request            | Installs deps, then runs `typecheck`, `build`, `lint`, `format:check`, and `test:coverage`, then posts a coverage report comment on the PR (`coverage:comment`, runs even if a prior step failed). Gatekeeps merges. |
+| `.github/workflows/commit-message-check.yml` | PR opened/synchronized/edited | Fails the check if any commit in the PR doesn't contain a `FAM-\d+` issue key (e.g. `FAM-6995`).                                                                                                                     |
+| `.github/workflows/deploy.yml`               | Push to `stage` or `main`     | Lint/format/test, then authenticates via Adobe IMS S2S, selects the org/project/workspace, and runs `aio api-mesh:update`. Targets the `stage` GitHub Environment on push to `stage`, and `prod` on push to `main`.  |
+
+`deploy.yml` resolves its target via `environment: ${{ github.ref_name == 'main' && 'prod' || 'stage' }}`, so both branches share one workflow file while still reading environment-scoped secrets under the same names. Create two [GitHub Environments](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment) — `stage` and `prod` — in the repo settings, and add the secrets below to **each** environment (same names in both; the values differ):
+
+1. `CLIENTID`
+2. `CLIENTSECRET`
+3. `IMSORGID`
+4. `ORGID`
+5. `PROJECTID`
+6. `TECHNICALACCEMAIL`
+7. `TECHNICALACCID`
+8. `WORKSPACEID`
+9. `SCOPES`
+10. `COMMERCE_ENDPOINT`
+11. `COMMERCE_STOREFRONT_ORIGIN`
+12. `COMMERCE_API_IMS_CLIENT_ID`
+13. `COMMERCE_API_IMS_CLIENT_SECRET`
+
+Follow the [CICD guide](https://developer.adobe.com/graphql-mesh-gateway/gateway/cicd/) to learn more about acquiring these values.
+
+Since one workflow now deploys both environments, add a protection rule (e.g. required reviewers) to the `prod` environment in repo settings — that's the only thing left distinguishing a safe prod deploy from an accidental one.
+
+## Documentation
+
+Check out the [documentation](https://developer.adobe.com/graphql-mesh-gateway/mesh/basic/create-mesh/) for further details on how to create and maintain meshes.

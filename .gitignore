@@ -1,0 +1,46 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+
+# Test coverage
+coverage
+
+# Environment variables and secrets
+.env
+.env.local
+.env.*.local
+
+# AIO CLI
+.aio
+
+# Temporary files
+.wrangler
+.mesh
+tenantFiles
+tempfiles
+mesh-artifact
+meshes
+testMesh
+
+# Test files
+testMesh.txt
+*.test.txt
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# Template files from @adobe/aio-cli-plugin-api-mesh
+wrangler.toml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.idea/
+*.swp
+*.swo

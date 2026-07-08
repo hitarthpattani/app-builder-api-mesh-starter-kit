@@ -1,0 +1,16 @@
+node_modules
+dist
+coverage
+.mesh
+testMesh
+tenantFiles
+tempfiles
+mesh-artifact
+meshes
+.wrangler
+package-lock.json
+*-Dish.json
+.env
+.env.*
+secrets.yaml
+testMesh.txt

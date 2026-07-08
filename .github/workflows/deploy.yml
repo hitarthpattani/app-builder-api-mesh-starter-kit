@@ -1,0 +1,84 @@
+name: Deploy Mesh
+
+on:
+  push:
+    branches:
+      - stage
+      - main
+
+jobs:
+  deploy:
+    name: Deploy Mesh
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'stage' }}
+    strategy:
+      max-parallel: 1
+      matrix:
+        node-version: ['20']
+        os: [ubuntu-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Test with coverage
+        run: npm run test:coverage
+
+      - name: Setup CLI
+        uses: adobe/aio-cli-setup-action@1.3.0
+        with:
+          os: ${{ matrix.os }}
+          version: 10.x.x
+
+      - name: Install API Mesh plugin
+        run: aio plugins:install @adobe/aio-cli-plugin-api-mesh
+
+      - name: Auth
+        uses: adobe/aio-apps-action@3.3.0
+        with:
+          os: ${{ matrix.os }}
+          command: oauth_sts
+          CLIENTID: ${{ secrets.CLIENTID }}
+          CLIENTSECRET: ${{ secrets.CLIENTSECRET }}
+          TECHNICALACCOUNTID: ${{ secrets.TECHNICALACCID }}
+          TECHNICALACCOUNTEMAIL: ${{ secrets.TECHNICALACCEMAIL }}
+          IMSORGID: ${{ secrets.IMSORGID }}
+          SCOPES: ${{ secrets.SCOPES }}
+
+      - name: Set CLI ENV
+        run: aio config set cli.env prod
+
+      - name: Select org
+        run: aio console:org:select ${{ secrets.ORGID }}
+
+      - name: Select project
+        run: aio console:project:select ${{ secrets.PROJECTID }}
+
+      - name: Select workspace
+        run: aio console:workspace:select ${{ secrets.WORKSPACEID }}
+
+      - name: Create .env
+        run: |
+          echo "COMMERCE_ENDPOINT=${{ secrets.COMMERCE_ENDPOINT }}" >> .env
+          echo "COMMERCE_STOREFRONT_ORIGIN=${{ secrets.COMMERCE_STOREFRONT_ORIGIN }}" >> .env
+
+      - name: Deploy mesh
+        run: npm run update
+        env:
+          COMMERCE_API_IMS_CLIENT_ID: ${{ secrets.COMMERCE_API_IMS_CLIENT_ID }}
+          COMMERCE_API_IMS_CLIENT_SECRET: ${{ secrets.COMMERCE_API_IMS_CLIENT_SECRET }}

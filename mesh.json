@@ -1,0 +1,59 @@
+{
+  "meshConfig": {
+    "state": {
+      "enabled": true
+    },
+    "sources": [
+      {
+        "name": "AdobeCommerceAPI",
+        "handler": {
+          "graphql": {
+            "endpoint": "{{env.COMMERCE_ENDPOINT}}",
+            "schemaHeaders": {
+              "Content-Type": "application/json"
+            },
+            "operationHeaders": {
+              "Content-Type": "application/json",
+              "Store": "{context.headers['store']}"
+            }
+          }
+        },
+        "responseConfig": {
+          "cache": {
+            "cacheControl": "public, max-age=600"
+          }
+        }
+      }
+    ],
+    "plugins": [
+      {
+        "hooks": {
+          "beforeAll": {
+            "composer": "./dist/hooks/beforeAll/commerceApiAuth/index.js#commerceApiAuth",
+            "blocking": true
+          }
+        }
+      }
+    ],
+    "additionalTypeDefs": ["./dist/schemas/helloWorld.graphql"],
+    "additionalResolvers": ["./dist/resolvers/helloWorld/index.js"],
+    "responseConfig": {
+      "includeHTTPDetails": false,
+      "cache": true,
+      "CORS": {
+        "credentials": true,
+        "methods": ["GET", "POST", "PUT", "HEAD", "OPTIONS"],
+        "exposedHeaders": [
+          "Content-Range",
+          "X-Content-Range",
+          "X-Magento-Cache-Id"
+        ],
+        "origin": [
+          "http://localhost:5000",
+          "{{env.COMMERCE_STOREFRONT_ORIGIN}}"
+        ],
+        "maxAge": 60480
+      }
+    }
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "name": "dish-api-mesh",
+  "version": "0.0.1",
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@adobe/plugin-hooks": "0.4.0",
+    "@adobe/plugin-on-fetch": "0.1.1",
+    "@graphql-mesh/cli": "0.82.30",
+    "@graphql-mesh/graphql": "0.34.13",
+    "@graphql-mesh/http": "^0.96.9",
+    "@graphql-mesh/json-schema": "0.35.38",
+    "@graphql-mesh/openapi": "0.33.39",
+    "@graphql-mesh/plugin-http-details-extensions": "0.1.21",
+    "@graphql-mesh/runtime": "0.46.21",
+    "@graphql-mesh/soap": "0.14.25",
+    "@graphql-mesh/transform-encapsulate": "0.4.21",
+    "@graphql-mesh/transform-federation": "0.11.14",
+    "@graphql-mesh/transform-filter-schema": "0.15.23",
+    "@graphql-mesh/transform-hoist-field": "0.2.21",
+    "@graphql-mesh/transform-naming-convention": "0.13.22",
+    "@graphql-mesh/transform-prefix": "0.12.22",
+    "@graphql-mesh/transform-prune": "0.1.20",
+    "@graphql-mesh/transform-rename": "0.14.22",
+    "@graphql-mesh/transform-replace-field": "0.4.20",
+    "@graphql-mesh/transform-resolvers-composition": "0.13.20",
+    "@graphql-mesh/transform-type-merging": "0.5.20",
+    "@graphql-mesh/types": "0.91.15",
+    "fastify": "^4.10.2",
+    "graphql": "^16.6.0",
+    "graphql-yoga": "3.1.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "api-mesh"
+  ],
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "tsx scripts/build/index.ts",
+    "watch": "tsx scripts/build/index.ts --watch",
+    "typecheck": "tsc -p tsconfig.src.json",
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage",
+    "start": "npm run build && aio api-mesh run mesh.json --secrets secrets.yaml",
+    "debug": "npm run build && aio api-mesh run mesh.json --secrets secrets.yaml --debug",
+    "create": "npm run build && aio api-mesh:create mesh.json --env .env --secrets secrets.yaml",
+    "update": "npm run build && aio api-mesh:update mesh.json --env .env --secrets secrets.yaml",
+    "status": "aio api-mesh:status",
+    "delete": "aio api-mesh:delete",
+    "setupTelemetry": "echo {aio-cli-telemetry: {optOut: true}} > ~/.config/aio",
+    "devcontainer:setup": "npm run setupTelemetry & aio plugins:install @adobe/aio-cli-plugin-api-mesh",
+    "test:mesh:perf": "esbuild scripts/k6TestScript/index.ts --bundle --format=esm --external:k6 '--external:k6/*' --outfile=dist/scripts/k6TestScript/index.js && k6 run dist/scripts/k6TestScript/index.js",
+    "coverage:comment": "tsx scripts/coverageReportComment/index.ts",
+    "validate:commit-msg": "tsx scripts/validateCommitMessage/index.ts",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.ts": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{js,cjs,mjs,json,graphql,md,yaml,yml}": [
+      "prettier --write"
+    ]
+  },
+  "description": "API mesh starter template",
+  "author": "Adobe Inc.",
+  "devDependencies": {
+    "@adobe/aio-cli": "^10.0.0",
+    "@eslint/js": "^10.0.1",
+    "@types/jest": "^30.0.0",
+    "@types/k6": "^2.0.0",
+    "@types/node": "^25.9.3",
+    "esbuild": "^0.28.0",
+    "eslint": "^10.4.1",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-node": "^11.1.0",
+    "husky": "^9.1.7",
+    "jest": "^30.4.2",
+    "lint-staged": "^16.4.0",
+    "nodemon": "^3.1.3",
+    "prettier": "^3.8.4",
+    "ts-jest": "^29.4.11",
+    "tsx": "^4.22.4",
+    "typescript": "~5.4",
+    "typescript-eslint": "^8.61.0"
+  }
+}

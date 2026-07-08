@@ -1,0 +1,17 @@
+echo "[husky] pre-push: typecheck"
+npm run typecheck
+
+echo "[husky] pre-push: typecheck:scripts"
+npm run typecheck:scripts
+
+echo "[husky] pre-push: lint"
+npm run lint
+
+echo "[husky] pre-push: format:check"
+npm run format:check
+
+echo "[husky] pre-push: test:coverage"
+npm run test:coverage
+
+echo "[husky] pre-push: build"
+npm run build
