@@ -36,10 +36,8 @@ export interface ResolverContext {
 }
 
 /** Standard mesh hook response shape. */
-export interface HookResponse {
+export interface HookResponse<Data = { headers: Record<string, string> }> {
   status: 'SUCCESS' | 'ERROR';
   message: string;
-  data?: {
-    headers: Record<string, string>;
-  };
+  data?: Data;
 }

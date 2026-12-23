@@ -28,6 +28,33 @@ Use this repo to bootstrap Adobe API Mesh development with ease — to build, te
 
 From here, add a resolver/schema (see "Key directories" below), register it in `mesh.json`, and re-run `npm start`.
 
+## Commerce Cloud source
+
+`mesh.json` uses `CommerceCloudService` as its only upstream source, with its endpoint
+set by `COMMERCE_ENDPOINT` in `.env`. `.env.example` provides the Commerce Cloud URL.
+The source retains JSON content-type headers, the store operation header, and
+`public, max-age=600` source caching.
+Its blocking `beforeSource` hook, `forwardCommerceHeaders`, lives in
+`src/hooks/beforeSource/forwardCommerceHeaders/index.ts` and is built to
+`dist/hooks/beforeSource/forwardCommerceHeaders/index.js`, referenced by its named
+export in `mesh.json`. It forwards the listed Commerce headers
+and headers beginning with `ac-` or `magento-` only to `CommerceCloudService`.
+The existing authentication hook, state, and custom resolvers remain enabled.
+
+The `commerceApiAuth` `beforeAll` hook reads IMS S2S credentials from mesh secrets,
+reuses a valid token from mesh state or fetches and caches a fresh one, and returns
+`data.headers` with `x-commerce-auth-token`. Missing credentials log a warning and
+return an empty token; IMS failures return `ERROR`. The `forwardCommerceHeaders`
+hook runs before `CommerceCloudService`, preferring context headers over request
+headers, and returns the allowlisted headers in `data.request.headers`. It does
+not add `x-commerce-auth-token` to its allowlist or replace shopper authorization
+with the IMS token. Both hooks use named TypeScript exports and the existing build.
+
+Mesh responses allow any CORS origin (without credentialed CORS) and include
+`Cache-Control: max-age=604800`. Review this seven-day cache policy before serving
+personalized responses. The supplied `mode: no-cors` response header is also included;
+it does not set a browser request's Fetch mode.
+
 ## Directory structure
 
 `tests/` mirrors `src/` 1:1 (Jest + ts-jest). `scripts/build/index.ts` is the build (see "How the build works" below); `scripts/k6TestScript/` is the performance test (see "Performance testing"). `.github/workflows/` holds CI/CD (see "GitHub workflows"). Everything else of note is covered in the tables below — intentionally not duplicated as a file tree here, since that goes stale the moment a file is added or removed.
@@ -103,7 +130,7 @@ Commit messages do not require a client-specific issue key or prefix.
 `scripts/k6TestScript/index.ts` is a k6 load-test script exercising:
 
 - `helloWorld` — the sample query defined in this repo
-- `storeConfig` — a Commerce field available for free through the `AdobeCommerceAPI` passthrough source (works once `COMMERCE_ENDPOINT` points at a real, reachable Commerce instance)
+- `storeConfig` — a Commerce field available for free through the `CommerceCloudService` passthrough source (works once `COMMERCE_ENDPOINT` points at a real, reachable Commerce instance)
 
 Run it with:
 

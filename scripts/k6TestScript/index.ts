@@ -21,7 +21,7 @@ const gqlRequestCount = new Counter('gql_request_count');
 //   Hosted mesh:
 //     npm run test:mesh:perf -- -e ENDPOINT=https://edge-graph.adobe.io/api/<mesh-id>/graphql
 //
-//   Override store (used by the storeConfig query against AdobeCommerceAPI):
+//   Override store (used by the storeConfig query against CommerceCloudService):
 //     npm run test:mesh:perf -- -e ENDPOINT=<url> -e STORE=default
 //
 // Direct k6 (bypassing npm):

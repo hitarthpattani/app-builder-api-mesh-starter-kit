@@ -15,6 +15,9 @@ coverage
 # AIO CLI
 .aio
 
+# Generated AIO workspace JSON exports (project root only)
+/*-*-*.json
+
 # Temporary files
 .wrangler
 .mesh

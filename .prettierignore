@@ -10,6 +10,8 @@ meshes
 .wrangler
 package-lock.json
 *-Dish.json
+# Generated AIO workspace JSON exports (project root only)
+/*-*-*.json
 .env
 .env.*
 secrets.yaml

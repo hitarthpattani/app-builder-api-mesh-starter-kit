@@ -5,7 +5,7 @@
     },
     "sources": [
       {
-        "name": "AdobeCommerceAPI",
+        "name": "CommerceCloudService",
         "handler": {
           "graphql": {
             "endpoint": "{{env.COMMERCE_ENDPOINT}}",
@@ -13,8 +13,7 @@
               "Content-Type": "application/json"
             },
             "operationHeaders": {
-              "Content-Type": "application/json",
-              "Store": "{context.headers['store']}"
+              "Content-Type": "application/json"
             }
           }
         },
@@ -31,6 +30,14 @@
           "beforeAll": {
             "composer": "./dist/hooks/beforeAll/commerceApiAuth/index.js#commerceApiAuth",
             "blocking": true
+          },
+          "beforeSource": {
+            "CommerceCloudService": [
+              {
+                "composer": "./dist/hooks/beforeSource/forwardCommerceHeaders/index.js#forwardCommerceHeaders",
+                "blocking": true
+              }
+            ]
           }
         }
       }
@@ -40,18 +47,18 @@
     "responseConfig": {
       "includeHTTPDetails": false,
       "cache": true,
+      "headers": {
+        "Cache-Control": "max-age=604800",
+        "mode": "no-cors"
+      },
       "CORS": {
-        "credentials": true,
         "methods": ["GET", "POST", "PUT", "HEAD", "OPTIONS"],
         "exposedHeaders": [
           "Content-Range",
           "X-Content-Range",
           "X-Magento-Cache-Id"
         ],
-        "origin": [
-          "http://localhost:5000",
-          "{{env.COMMERCE_STOREFRONT_ORIGIN}}"
-        ],
+        "origin": "*",
         "maxAge": 60480
       }
     }
