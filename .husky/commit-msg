@@ -1,3 +1,0 @@
-#!/usr/bin/env sh
-set -e
-npm run validate:commit-msg -- "$1"

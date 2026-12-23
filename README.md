@@ -84,7 +84,6 @@ After adding a new resolver/hook/schema file, reference its compiled `dist/...` 
 | `npm run setupTelemetry`                                    | writes `~/.config/aio`                                                             | Opts out of `aio` CLI telemetry. Used by `devcontainer:setup`.                                                                                                                                                                                                          |
 | `npm run devcontainer:setup`                                | `npm run setupTelemetry & aio plugins:install ...`                                 | Post-create step for Codespaces/dev containers — installs the API Mesh CLI plugin. Not meant to be run manually.                                                                                                                                                        |
 | `npm run prepare`                                           | `husky`                                                                            | Installs the git hooks below. Runs automatically on `npm install`.                                                                                                                                                                                                      |
-| `npm run validate:commit-msg`                               | `tsx scripts/validateCommitMessage/index.ts`                                       | Validates a commit message contains a `FAM-\d+` issue key. Called by the `commit-msg` git hook with the message file path; run with no args to check the last commit instead.                                                                                           |
 
 `build`, `create`, `update`, `start`, and `debug` already run `npm run build` internally, so they work standalone. If you instead call the underlying `aio api-mesh ...` command directly (e.g. `npx aio api-mesh run mesh.json` for non-watch mode, or with `--debug` for non-watch debug mode), make sure to run `npm run build` first — otherwise the `./dist/...` paths `mesh.json` points at won't exist yet.
 
@@ -95,8 +94,9 @@ Installed by `npm run prepare` (runs automatically on `npm install`):
 | Hook                | What it runs                                                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `.husky/pre-commit` | `npx lint-staged` — lints/formats staged files.                                                                     |
-| `.husky/commit-msg` | `npm run validate:commit-msg` — rejects commits without a `FAM-\d+` issue key.                                      |
 | `.husky/pre-push`   | Runs `typecheck`, `typecheck:scripts`, `lint`, `format:check`, `test:coverage`, and `build` before allowing a push. |
+
+Commit messages do not require a client-specific issue key or prefix.
 
 ## Performance testing
 
@@ -116,11 +116,10 @@ Add real load-testing scenarios here as you add resolvers/schemas that extend th
 
 ## GitHub workflows
 
-| Workflow                                     | Trigger                       | What it does                                                                                                                                                                                                         |
-| -------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/pr-checks.yml`            | Every pull request            | Installs deps, then runs `typecheck`, `build`, `lint`, `format:check`, and `test:coverage`, then posts a coverage report comment on the PR (`coverage:comment`, runs even if a prior step failed). Gatekeeps merges. |
-| `.github/workflows/commit-message-check.yml` | PR opened/synchronized/edited | Fails the check if any commit in the PR doesn't contain a `FAM-\d+` issue key (e.g. `FAM-6995`).                                                                                                                     |
-| `.github/workflows/deploy.yml`               | Push to `stage` or `main`     | Lint/format/test, then authenticates via Adobe IMS S2S, selects the org/project/workspace, and runs `aio api-mesh:update`. Targets the `stage` GitHub Environment on push to `stage`, and `prod` on push to `main`.  |
+| Workflow                          | Trigger                   | What it does                                                                                                                                                                                                         |
+| --------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/pr-checks.yml` | Every pull request        | Installs deps, then runs `typecheck`, `build`, `lint`, `format:check`, and `test:coverage`, then posts a coverage report comment on the PR (`coverage:comment`, runs even if a prior step failed). Gatekeeps merges. |
+| `.github/workflows/deploy.yml`    | Push to `stage` or `main` | Lint/format/test, then authenticates via Adobe IMS S2S, selects the org/project/workspace, and runs `aio api-mesh:update`. Targets the `stage` GitHub Environment on push to `stage`, and `prod` on push to `main`.  |
 
 `deploy.yml` resolves its target via `environment: ${{ github.ref_name == 'main' && 'prod' || 'stage' }}`, so both branches share one workflow file while still reading environment-scoped secrets under the same names. Create two [GitHub Environments](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment) — `stage` and `prod` — in the repo settings, and add the secrets below to **each** environment (same names in both; the values differ):
 

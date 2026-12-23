@@ -60,7 +60,6 @@
     "devcontainer:setup": "npm run setupTelemetry & aio plugins:install @adobe/aio-cli-plugin-api-mesh",
     "test:mesh:perf": "esbuild scripts/k6TestScript/index.ts --bundle --format=esm --external:k6 '--external:k6/*' --outfile=dist/scripts/k6TestScript/index.js && k6 run dist/scripts/k6TestScript/index.js",
     "coverage:comment": "tsx scripts/coverageReportComment/index.ts",
-    "validate:commit-msg": "tsx scripts/validateCommitMessage/index.ts",
     "prepare": "husky"
   },
   "lint-staged": {
