@@ -14,6 +14,10 @@ describe('tracing configuration', () => {
         composer: './dist/hooks/beforeSource/index.js#forwardCommerceHeaders',
         blocking: true,
       },
+      {
+        composer: './dist/hooks/beforeSource/index.js#forwardTraceHeaders',
+        blocking: true,
+      },
     ]);
     expect(hooks).not.toHaveProperty('afterSource');
     expect(JSON.stringify(hooks)).not.toContain('traceSource');
@@ -30,6 +34,18 @@ describe('tracing configuration', () => {
     expect(mesh.meshConfig.responseConfig.CORS.origin).toBe('*');
     expect(mesh.meshConfig.responseConfig.CORS.credentials).toBe(false);
     expect(mesh.meshConfig.sources[0].name).toBe('CommerceCloudService');
+  });
+
+  it('registers shared trace forwarding for every source without header mappings', () => {
+    for (const source of mesh.meshConfig.sources) {
+      expect(hooks.beforeSource[source.name]).toContainEqual({
+        composer: './dist/hooks/beforeSource/index.js#forwardTraceHeaders',
+        blocking: true,
+      });
+      for (const name of ['traceparent', 'tracestate', 'baggage']) {
+        expect(source.handler.graphql.operationHeaders).not.toHaveProperty(name);
+      }
+    }
   });
 
   it('serves a non-credentialed tracing preflight with the installed runtime', async () => {

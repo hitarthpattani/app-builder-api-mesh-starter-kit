@@ -1,10 +1,11 @@
 import {
   buildOtlpPayload,
+  buildTracePropagationHeaders,
   endRequestSpan,
   parseBaggage,
   parseHeaderList,
   parseTraceparent,
-  randomHex,
+  parseTracestate,
   startRequestSpan,
 } from '../../../src/lib/tracing';
 
@@ -25,9 +26,72 @@ describe('request-only mesh tracing', () => {
     fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
   });
 
-  it('creates random hexadecimal IDs', () => {
-    expect(randomHex(8)).toMatch(/^[0-9a-f]{16}$/);
-    expect(randomHex(16)).toMatch(/^[0-9a-f]{32}$/);
+  it('normalizes valid tracestate while preserving vendor order', () => {
+    expect(parseTracestate(' vendor=value , tenant@system=another value ')).toBe(
+      'vendor=value,tenant@system=another value',
+    );
+  });
+
+  it.each([
+    null,
+    undefined,
+    '',
+    'vendor=' + 'x'.repeat(512),
+    Array.from({ length: 33 }, (_, index) => `v${index}=value`).join(','),
+    'missing-value',
+    '=value',
+    'BadKey=value',
+    'vendor=',
+    'vendor=value=other',
+    'vendor=value,vendor=other',
+    'vendor=bad\u007fvalue',
+    'vendor=' + 'x'.repeat(257),
+    'vendor=value,',
+  ])('discards invalid tracestate %p', (value) => {
+    expect(parseTracestate(value)).toBe('');
+  });
+
+  it('accepts tracestate at its exact header and member limits', () => {
+    const header = `a=${'x'.repeat(256)},b=${'x'.repeat(251)}`;
+    expect(header).toHaveLength(512);
+    expect(parseTracestate(header)).toBe(header);
+    expect(parseTracestate(header + 'x')).toBe('');
+    const members = Array.from({ length: 32 }, (_, index) => `v${index}=x`).join(',');
+    expect(parseTracestate(members)).toBe(members);
+  });
+
+  it.each([true, false])('builds downstream context from the mesh span, sampled %p', (sampled) => {
+    const request = requestOf({
+      traceparent: `00-${TRACE_ID}-${PARENT_ID}-${sampled ? '01' : '00'}`,
+      tracestate: 'vendor=value',
+      baggage: 'page.type=cart,page.view_id=ab%2D12,user.email=private',
+    });
+    const headersBefore = Array.from(request.headers.entries());
+    const trace = startRequestSpan(request);
+    const headers = buildTracePropagationHeaders(request, trace);
+    expect(headers).toEqual({
+      traceparent: `00-${TRACE_ID}-${trace.request.spanId}-${sampled ? '01' : '00'}`,
+      tracestate: 'vendor=value',
+      baggage: 'page.type=cart,page.view_id=ab-12',
+    });
+    expect(parseTraceparent(headers.traceparent)?.spanId).not.toBe(PARENT_ID);
+    expect(Array.from(request.headers.entries())).toEqual(headersBefore);
+  });
+
+  it.each([undefined, 'invalid'])('drops unrelated vendor state for a new trace %p', (incoming) => {
+    const request = requestOf({
+      ...(incoming ? { traceparent: incoming } : {}),
+      tracestate: 'vendor=value',
+    });
+    const trace = startRequestSpan(request);
+    const headers = buildTracePropagationHeaders(request, trace);
+    expect(headers.tracestate).toBe('');
+    expect(headers.baggage).toBe('');
+    expect(parseTraceparent(headers.traceparent)).toEqual({
+      traceId: trace.traceId,
+      spanId: trace.request.spanId,
+      sampled: true,
+    });
   });
 
   it.each([
@@ -112,10 +176,13 @@ describe('request-only mesh tracing', () => {
       secrets.OTEL_TRACES_ENDPOINT,
       expect.objectContaining({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': 'abc' },
+        headers: expect.any(Headers),
         signal: expect.any(AbortSignal),
       }),
     ]);
+    const exportHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+    expect(exportHeaders.get('Content-Type')).toBe('application/json');
+    expect(exportHeaders.get('x-api-key')).toBe('abc');
     const resource = payloadAt().resourceSpans[0];
     expect(resource.resource.attributes).toContainEqual({
       key: 'service.name',
@@ -158,9 +225,26 @@ describe('request-only mesh tracing', () => {
   it('creates a sampled root trace', () => {
     const trace = startRequestSpan(requestOf());
     expect(trace.traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(trace.request.spanId).toMatch(/^[0-9a-f]{16}$/);
     expect(trace.sampled).toBe(true);
     expect(trace.request.parentSpanId).toBeUndefined();
     expect(trace.request.attributes['mesh.trace.continued']).toBe(false);
+  });
+
+  it('normalizes export header names and prevents JSON content-type collisions', async () => {
+    const request = requestOf();
+    startRequestSpan(request);
+    await endRequestSpan(
+      request,
+      {},
+      {
+        ...secrets,
+        OTEL_TRACES_HEADERS: 'content-type=text/plain,CONTENT-TYPE=text/html,x-key=one,x-key=two',
+      },
+    );
+    const headers = new Headers(fetchSpy.mock.calls[0][1]?.headers);
+    expect(headers.get('content-type')).toBe('application/json');
+    expect(headers.get('x-key')).toBe('two');
   });
 
   it('isolates concurrent requests', async () => {

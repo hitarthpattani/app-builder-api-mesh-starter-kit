@@ -40,15 +40,20 @@ which lives in `src/hooks/beforeSource/index.ts`, built to
 `./dist/hooks/beforeSource/index.js#forwardCommerceHeaders` in `mesh.json`.
 Source hooks support an array of composers per source, so no shared `beforeSource`
 wrapper is needed; additional source-specific methods can be registered separately.
+The same array also registers the shared `forwardTraceHeaders` method to attach
+the tracing headers prepared by `beforeAll`.
 Header types and allowlist constants live alongside it in
 `src/hooks/beforeSource/types.ts`. It forwards the listed Commerce headers
 and headers beginning with `ac-` or `magento-` only to `CommerceCloudService`.
 The existing authentication hook, state, and custom resolvers remain enabled.
 
-The `commerceApiAuth` `beforeAll` hook reads IMS S2S credentials from mesh secrets,
+The `commerceApiAuth` method reads IMS S2S credentials from mesh secrets,
 reuses a valid token from mesh state or fetches and caches a fresh one, and returns
-`data.headers` with `x-commerce-auth-token`. Missing credentials log a warning and
-return an empty token; IMS failures return `ERROR`. The `forwardCommerceHeaders`
+a header map with `x-commerce-auth-token`. Missing credentials log a warning and
+return an empty token header; IMS failures throw to the `beforeAll` composer.
+The composer owns response formatting: it merges authentication and tracing header
+maps into `data.headers` on success, or logs the failure and returns `ERROR`.
+The `forwardCommerceHeaders`
 hook runs before `CommerceCloudService`, preferring context headers over request
 headers, and returns the allowlisted headers in `data.request.headers`. It does
 not add `x-commerce-auth-token` to its allowlist or replace shopper authorization
@@ -64,7 +69,9 @@ it does not set a browser request's Fetch mode.
 The mesh continues a browser W3C `traceparent` with an
 `api-mesh.graphql.<OPERATION>` server span. The blocking `beforeAll` hook,
 `beforeAll`, calls `traceRequestStart` to start it, then calls `commerceApiAuth`
-for authentication and returns its response unchanged. Trace startup and
+for authentication headers. It passes the merged header maps to `successWithHeaders`
+to produce the mesh SUCCESS response; authentication failures are caught and
+converted to the existing ERROR response. Trace startup and
 authentication each have their own method, composed by the single entry point.
 All three methods, `beforeAll`, `traceRequestStart` and `commerceApiAuth`, are exported from
 `src/hooks/beforeAll/index.ts`, built to `dist/hooks/beforeAll/index.js`.
@@ -82,9 +89,20 @@ GraphQL execution result. The runtime does not await the composer promise.
 Without a valid incoming `traceparent`, the mesh starts a new sampled root trace.
 Request state is shared between the separately bundled hooks using a request-keyed
 `WeakMap` on `globalThis`, then removed when the request span ends.
+The tracing library keeps serialization and random-ID helpers private. Export
+headers are normalized case-insensitively and JSON content type is enforced,
+regardless of any content-type supplied in `OTEL_TRACES_HEADERS`.
 
-There are no source tracing hooks, Commerce child spans, source HTTP-status
-attributes or upstream trace propagation. The source-specific
+There are no source tracing hooks, Commerce child spans or source HTTP-status
+attributes. `beforeAll` injects `traceparent`, validated `tracestate` and sanitized
+page `baggage` into mesh context and saves the same headers in request-local state.
+The shared blocking `forwardTraceHeaders` beforeSource hook forwards that snapshot
+on each upstream request, without source `operationHeaders` trace mappings.
+The outgoing trace ID and sampling flag are
+preserved; its parent ID is the mesh span ID, not the incoming browser span ID.
+Vendor state is discarded for new traces or if invalid, over 512 characters, or
+over 32 members. Only validated `page.type` and `page.view_id` baggage is forwarded.
+The source-specific
 `forwardCommerceHeaders` hook is solely for shopper authorization and store context.
 The mesh span measures total GraphQL execution including authentication and
 upstream work, but does not separate Commerce time from other mesh processing.
@@ -92,7 +110,7 @@ upstream work, but does not separate Commerce time from other mesh processing.
 Only `page.type` and `page.view_id` baggage values are accepted, URL-decoded and
 validated against `^[\w.-]{1,64}$`. Headers over 8,192 characters are ignored,
 entry properties are discarded, and the first valid value per key wins.
-Baggage is not forwarded to Commerce. CORS explicitly allows `traceparent`,
+Raw baggage is never forwarded to Commerce. CORS explicitly allows `traceparent`,
 `tracestate` and `baggage`. The `*` allowed-header entry preserves other client
 headers for the explicitly non-credentialed CORS policy; `authorization` is explicit
 because CORS does not treat it as a wildcard-covered header.
@@ -131,7 +149,17 @@ After configuring export, run `npm run build`, `npm run lint`,
 named GraphQL operation with a sampled `traceparent` and page baggage, then check
 Tempo for one mesh server span with the supplied browser parent and trace ID,
 operation/page attributes, and GraphQL error status when applicable. There should
-be no Commerce client span and no new `traceparent` on the Commerce request.
+be no Commerce client span. Inspect the Commerce request to confirm that its
+`traceparent` uses the mesh span ID and that only validated state/page baggage is sent.
+Register `./dist/hooks/beforeSource/index.js#forwardTraceHeaders` with
+`blocking: true` in the `beforeSource` array for every new source. This is shared
+forwarding logic, not automatic global injection: beforeAll context injection
+alone does not modify source HTTP requests. The hook uses the original request
+object to retrieve prepared headers, never the raw browser trace context; missing
+state logs a warning and forwards empty trace headers. The Commerce
+header-forwarding hook remains unchanged and does not overwrite prepared trace context.
+CORS `exposedHeaders` controls browser access to response headers, not downstream
+request propagation; this change does not emit trace response headers.
 Live collector and Adobe-hosted validation require your environment endpoints
 and credentials; unit tests alone do not establish production readiness.
 

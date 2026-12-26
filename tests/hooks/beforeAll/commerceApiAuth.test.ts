@@ -45,30 +45,28 @@ describe('commerceApiAuth', () => {
   });
 
   describe('credential gating', () => {
-    it('returns SUCCESS with empty token when client id is missing', async () => {
+    it('returns an empty token header when client id is missing', async () => {
       const context = buildContext({
         secrets: { COMMERCE_API_IMS_CLIENT_SECRET: 'secret' },
       });
 
       const result = await commerceApiAuth({ context });
 
-      expect(result.status).toBe('SUCCESS');
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('');
+      expect(result).toEqual({ 'x-commerce-auth-token': '' });
       expect(context.logger?.warn).toHaveBeenCalledWith(
         expect.stringContaining('IMS credentials missing'),
       );
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it('returns SUCCESS with empty token when client secret is missing', async () => {
+    it('returns an empty token header when client secret is missing', async () => {
       const context = buildContext({
         secrets: { COMMERCE_API_IMS_CLIENT_ID: 'id' },
       });
 
       const result = await commerceApiAuth({ context });
 
-      expect(result.status).toBe('SUCCESS');
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('');
+      expect(result).toEqual({ 'x-commerce-auth-token': '' });
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
@@ -81,7 +79,7 @@ describe('commerceApiAuth', () => {
       });
 
       const result = await commerceApiAuth({ context });
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('');
+      expect(result['x-commerce-auth-token']).toBe('');
     });
 
     it('works without a logger configured', async () => {
@@ -91,7 +89,7 @@ describe('commerceApiAuth', () => {
       };
 
       const result = await commerceApiAuth({ context });
-      expect(result.status).toBe('SUCCESS');
+      expect(result).toEqual({ 'x-commerce-auth-token': '' });
     });
   });
 
@@ -107,7 +105,7 @@ describe('commerceApiAuth', () => {
       const result = await commerceApiAuth({ context });
 
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('cached-tok');
+      expect(result['x-commerce-auth-token']).toBe('cached-tok');
       expect(context.logger?.log).toHaveBeenCalledWith(
         expect.stringContaining('Using cached IMS token'),
       );
@@ -124,7 +122,7 @@ describe('commerceApiAuth', () => {
 
       const result = await commerceApiAuth({ context });
 
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('fresh');
+      expect(result['x-commerce-auth-token']).toBe('fresh');
       expect(context.logger?.warn).toHaveBeenCalledWith(
         expect.stringContaining('Cache read failed'),
       );
@@ -133,7 +131,7 @@ describe('commerceApiAuth', () => {
     it('refreshes when cache is empty (null)', async () => {
       fetchSpy.mockResolvedValue(mockImsResponse({ access_token: 'fresh', expires_in: 3600 }));
       const result = await commerceApiAuth({ context: buildContext() });
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('fresh');
+      expect(result['x-commerce-auth-token']).toBe('fresh');
     });
 
     it('refreshes when cached JSON is malformed', async () => {
@@ -143,7 +141,7 @@ describe('commerceApiAuth', () => {
 
       const result = await commerceApiAuth({ context });
 
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('fresh');
+      expect(result['x-commerce-auth-token']).toBe('fresh');
       expect(context.logger?.warn).toHaveBeenCalledWith(
         expect.stringContaining('Cache parse failed'),
       );
@@ -160,7 +158,7 @@ describe('commerceApiAuth', () => {
 
       const result = await commerceApiAuth({ context });
 
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('fresh');
+      expect(result['x-commerce-auth-token']).toBe('fresh');
       expect(context.logger?.log).toHaveBeenCalledWith(
         expect.stringContaining('Cached IMS token expired or near expiry'),
       );
@@ -176,7 +174,7 @@ describe('commerceApiAuth', () => {
       fetchSpy.mockResolvedValue(mockImsResponse({ access_token: 'fresh', expires_in: 3600 }));
 
       const result = await commerceApiAuth({ context });
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('fresh');
+      expect(result['x-commerce-auth-token']).toBe('fresh');
     });
 
     it('writes the refreshed token back to state with bounded TTL', async () => {
@@ -228,7 +226,7 @@ describe('commerceApiAuth', () => {
 
       const result = await commerceApiAuth({ context });
 
-      expect(result.data?.headers['x-commerce-auth-token']).toBe('fresh');
+      expect(result['x-commerce-auth-token']).toBe('fresh');
       expect(context.logger?.warn).toHaveBeenCalledWith(
         expect.stringContaining('Cache write failed'),
       );
@@ -250,44 +248,34 @@ describe('commerceApiAuth', () => {
   });
 
   describe('error path', () => {
-    it('returns ERROR when IMS returns a non-2xx', async () => {
+    it('rejects when IMS returns a non-2xx', async () => {
       fetchSpy.mockResolvedValue(mockImsResponse({ access_token: '', expires_in: 0 }, false));
       const context = buildContext();
 
-      const result = await commerceApiAuth({ context });
-
-      expect(result.status).toBe('ERROR');
-      expect(result.message).toContain('IMS token generation failed');
-      expect(context.logger?.error).toHaveBeenCalled();
+      await expect(commerceApiAuth({ context })).rejects.toThrow('IMS token generation failed');
     });
 
-    it('returns ERROR when fetch throws an Error', async () => {
+    it('propagates an Error from fetch', async () => {
       fetchSpy.mockRejectedValue(new Error('network down'));
-      const result = await commerceApiAuth({ context: buildContext() });
-
-      expect(result.status).toBe('ERROR');
-      expect(result.message).toBe('Commerce API auth failed: network down');
+      await expect(commerceApiAuth({ context: buildContext() })).rejects.toThrow('network down');
     });
 
-    it('returns ERROR when fetch throws a string', async () => {
+    it('propagates a string rejection from fetch', async () => {
       fetchSpy.mockRejectedValue('boom');
-      const result = await commerceApiAuth({ context: buildContext() });
-      expect(result.message).toBe('Commerce API auth failed: boom');
+      await expect(commerceApiAuth({ context: buildContext() })).rejects.toBe('boom');
     });
 
-    it('returns ERROR with JSON-stringified payload for arbitrary objects', async () => {
+    it('propagates arbitrary rejection objects', async () => {
       fetchSpy.mockRejectedValue({ code: 42 });
-      const result = await commerceApiAuth({ context: buildContext() });
-      expect(result.message).toBe('Commerce API auth failed: {"code":42}');
+      await expect(commerceApiAuth({ context: buildContext() })).rejects.toEqual({ code: 42 });
     });
 
-    it('returns ERROR with "Unknown error" when JSON.stringify fails (cyclic)', async () => {
+    it('propagates cyclic rejection objects', async () => {
       const cyclic: Record<string, unknown> = {};
       cyclic.self = cyclic;
       fetchSpy.mockRejectedValue(cyclic);
 
-      const result = await commerceApiAuth({ context: buildContext() });
-      expect(result.message).toBe('Commerce API auth failed: Unknown error');
+      await expect(commerceApiAuth({ context: buildContext() })).rejects.toBe(cyclic);
     });
   });
 

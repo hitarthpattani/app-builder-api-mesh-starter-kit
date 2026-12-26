@@ -1,14 +1,15 @@
 /**
- * Mesh `beforeAll` hook that authenticates the upstream Adobe Commerce API
- * via Adobe IMS (Server-to-Server) and forwards the resulting access token
- * downstream as the `x-commerce-auth-token` request header.
+ * Mesh beforeAll composer combining request tracing and Adobe IMS authentication.
+ * Individual methods produce header maps; the composer owns mesh SUCCESS/ERROR
+ * responses and forwards the resulting token and validated trace context.
  *
  * Tokens are cached in mesh state until shortly before their IMS-reported
  * expiry so subsequent requests reuse the same token without re-authenticating.
  */
 
 import { HookContext, HookResponse, MeshLogger, MeshState } from '../../global-types';
-import { startRequestSpan } from '../../lib/tracing';
+import { buildTracePropagationHeaders, startRequestSpan } from '../../lib/tracing';
+import type { TracePropagationHeaders } from '../../lib/tracing/types';
 import {
   AUTH_HEADER,
   CachedTokenEnvelope,
@@ -40,21 +41,15 @@ const getImsCredentials = (
 };
 
 /**
- * Builds the standard SUCCESS response shape expected by mesh hooks, attaching
- * the auth token as a downstream request header.
+ * Builds the standard mesh SUCCESS response from the composed header map.
  *
- * @param accessToken IMS access token to forward (may be empty when auth is
- *                    intentionally bypassed because credentials were missing).
+ * @param headers Authentication and trace propagation headers.
  * @returns Hook response payload.
  */
-const successWithAuthHeader = (accessToken: string): HookResponse => ({
+const successWithHeaders = (headers: Record<string, string>): HookResponse => ({
   status: 'SUCCESS',
   message: 'Authorized',
-  data: {
-    headers: {
-      [AUTH_HEADER]: accessToken,
-    },
-  },
+  data: { headers },
 });
 
 /**
@@ -180,86 +175,95 @@ const fetchAndCacheToken = async (
 };
 
 /**
- * Mesh `beforeAll` composer entrypoint. Resolves an IMS access token (from
- * cache when possible, otherwise freshly minted) and surfaces it on the
- * downstream request as `x-commerce-auth-token`.
+ * Resolves an IMS token from cache or a fresh request and returns auth headers.
+ * Does not format mesh responses; authentication failures propagate to beforeAll.
  *
  * Behaviour summary:
- *  - Missing IMS credentials: logs a warning and returns SUCCESS with an
- *    empty token so downstream resolvers can decide how to handle it.
- *  - IMS request fails: returns an ERROR response with the failure message.
- *  - Otherwise: returns SUCCESS with the token attached.
+ *  - Missing IMS credentials: logs a warning and returns an empty token header.
+ *  - IMS request fails: throws so beforeAll can return the mesh ERROR response.
+ *  - Otherwise: returns a header map containing the access token.
  *
  * @param args         Mesh hook arguments.
  * @param args.context Mesh request context (`secrets`, `state`, `logger`).
- * @returns Mesh hook response describing success/failure plus headers.
+ * @returns Authentication headers, without a mesh status/message envelope.
+ * @throws When acquiring a fresh IMS token fails.
  */
 export const commerceApiAuth = async ({
   context,
 }: {
   context: HookContext;
-}): Promise<HookResponse> => {
+}): Promise<Record<string, string>> => {
   const { secrets, state, logger } = context;
 
   const credentials = getImsCredentials(secrets);
   if (!credentials) {
     logger?.warn('[commerceApiAuth] IMS credentials missing or empty; skipping token generation');
-    return successWithAuthHeader('');
+    return { [AUTH_HEADER]: '' };
   }
 
   const cached = await readCachedToken(state, logger);
   if (cached) {
-    return successWithAuthHeader(cached);
+    return { [AUTH_HEADER]: cached };
   }
 
-  try {
-    const fresh = await fetchAndCacheToken(
-      credentials.clientId,
-      credentials.clientSecret,
-      state,
-      logger,
-    );
-    return successWithAuthHeader(fresh);
-  } catch (err) {
-    const message = errorMessage(err);
-    logger?.error(`[commerceApiAuth] ${message}`);
-    return {
-      status: 'ERROR',
-      message: `Commerce API auth failed: ${message}`,
-    };
-  }
+  const accessToken = await fetchAndCacheToken(
+    credentials.clientId,
+    credentials.clientSecret,
+    state,
+    logger,
+  );
+  return { [AUTH_HEADER]: accessToken };
 };
 
 /**
  * Starts the mesh request span synchronously, continuing incoming trace context
- * when valid. Missing requests and tracing failures are logged without blocking
- * authentication or GraphQL execution.
+ * when valid, then builds validated downstream propagation headers.
+ * Missing requests and tracing failures are logged without blocking authentication.
  *
  * @param args.context Mesh request context containing request, params and logger.
+ * @returns Propagation headers; empty values suppress raw input if tracing fails.
  */
-export const traceRequestStart = ({ context }: { context: HookContext }): void => {
+export const traceRequestStart = ({
+  context,
+}: {
+  context: HookContext;
+}): TracePropagationHeaders => {
   if (!context.request) {
     context.logger?.warn('[tracing] beforeAll skipped: no request available');
   } else {
     try {
-      startRequestSpan(context.request, context.params);
+      const requestTrace = startRequestSpan(context.request, context.params);
+      const propagationHeaders = buildTracePropagationHeaders(context.request, requestTrace);
+      requestTrace.propagationHeaders = propagationHeaders;
+      return propagationHeaders;
     } catch (err) {
       context.logger?.warn(
         `[tracing] beforeAll failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
+  return { traceparent: '', tracestate: '', baggage: '' };
 };
 
 /**
  * Mesh beforeAll composer. Starts tracing before authentication so the span
- * includes authentication time, then returns the authentication response unchanged
- * to preserve downstream headers and blocking-hook errors.
+ * includes authentication time. Merges both header maps into one SUCCESS
+ * response, or logs authentication failures and returns the mesh ERROR response.
  *
  * @param args.context Mesh request context shared by tracing and authentication.
- * @returns Authentication hook response, including token headers or an error.
+ * @returns Token and trace context headers on success, or the authentication error.
  */
 export const beforeAll = async ({ context }: { context: HookContext }): Promise<HookResponse> => {
-  traceRequestStart({ context });
-  return commerceApiAuth({ context });
+  const propagationHeaders = traceRequestStart({ context });
+  try {
+    const authenticationHeaders = await commerceApiAuth({ context });
+    return successWithHeaders({ ...authenticationHeaders, ...propagationHeaders });
+  } catch (err) {
+    const message = errorMessage(err);
+    context.logger?.error(`[commerceApiAuth] ${message}`);
+    return {
+      status: 'ERROR',
+      message: `Commerce API auth failed: ${message}`,
+    };
+  }
 };

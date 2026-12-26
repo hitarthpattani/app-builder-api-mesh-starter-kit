@@ -11,6 +11,65 @@ const contextOf = (): HookContext => ({
 });
 
 describe('beforeAll', () => {
+  it.each([
+    [new Error('network down'), 'network down'],
+    ['boom', 'boom'],
+    [{ code: 42 }, '{"code":42}'],
+  ])('formats authentication failure %p in the composer', async (failure, message) => {
+    const context = contextOf();
+    context.secrets = {
+      COMMERCE_API_IMS_CLIENT_ID: 'client-id',
+      COMMERCE_API_IMS_CLIENT_SECRET: 'client-secret',
+    };
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(failure);
+    expect(await beforeAll({ context })).toEqual({
+      status: 'ERROR',
+      message: `Commerce API auth failed: ${message}`,
+    });
+    expect(context.logger?.error).toHaveBeenCalledWith(`[commerceApiAuth] ${message}`);
+    delete context.logger;
+    expect(await beforeAll({ context })).toEqual({
+      status: 'ERROR',
+      message: `Commerce API auth failed: ${message}`,
+    });
+  });
+
+  it('formats cyclic authentication failures without throwing', async () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const context = contextOf();
+    context.secrets = {
+      COMMERCE_API_IMS_CLIENT_ID: 'client-id',
+      COMMERCE_API_IMS_CLIENT_SECRET: 'client-secret',
+    };
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(cyclic);
+    expect(await beforeAll({ context })).toEqual({
+      status: 'ERROR',
+      message: 'Commerce API auth failed: Unknown error',
+    });
+  });
+
+  it('injects mesh-parented context and sanitized baggage alongside authentication', async () => {
+    const traceId = 'abcdef0123456789abcdef0123456789';
+    const browserSpanId = '1111111111111111';
+    const context = contextOf();
+    context.request = new Request('https://mesh.test/graphql', {
+      headers: {
+        traceparent: `00-${traceId}-${browserSpanId}-01`,
+        tracestate: 'vendor=value',
+        baggage: 'page.type=cart,page.view_id=abc123,user.email=private',
+      },
+    });
+    const response = await beforeAll({ context });
+    const trace = tracing.startRequestSpan(context.request);
+    expect(response.data?.headers).toEqual({
+      'x-commerce-auth-token': '',
+      traceparent: `00-${traceId}-${trace.request.spanId}-01`,
+      tracestate: 'vendor=value',
+      baggage: 'page.type=cart,page.view_id=abc123',
+    });
+  });
+
   it('keeps traceRequestStart independent of authentication', () => {
     const context = contextOf();
     const fetchSpy = jest.spyOn(globalThis, 'fetch');
@@ -75,7 +134,13 @@ describe('beforeAll', () => {
       delete context.request;
       if (!withLogger) delete context.logger;
       const start = jest.spyOn(tracing, 'startRequestSpan');
-      expect((await beforeAll({ context })).status).toBe('SUCCESS');
+      const result = await beforeAll({ context });
+      expect(result.status).toBe('SUCCESS');
+      expect(result.data?.headers).toMatchObject({
+        traceparent: '',
+        tracestate: '',
+        baggage: '',
+      });
       expect(start).not.toHaveBeenCalled();
       if (withLogger)
         expect(context.logger?.warn).toHaveBeenCalledWith(
