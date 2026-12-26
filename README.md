@@ -34,10 +34,14 @@ From here, add a resolver/schema (see "Key directories" below), register it in `
 set by `COMMERCE_ENDPOINT` in `.env`. `.env.example` provides the Commerce Cloud URL.
 The source retains JSON content-type headers, the store operation header, and
 `public, max-age=600` source caching.
-Its blocking `beforeSource` hook, `forwardCommerceHeaders`, lives in
-`src/hooks/beforeSource/forwardCommerceHeaders/index.ts` and is built to
-`dist/hooks/beforeSource/forwardCommerceHeaders/index.js`, referenced by its named
-export in `mesh.json`. It forwards the listed Commerce headers
+Its blocking `beforeSource` hook directly registers `forwardCommerceHeaders`,
+which lives in `src/hooks/beforeSource/index.ts`, built to
+`dist/hooks/beforeSource/index.js`, registered as
+`./dist/hooks/beforeSource/index.js#forwardCommerceHeaders` in `mesh.json`.
+Source hooks support an array of composers per source, so no shared `beforeSource`
+wrapper is needed; additional source-specific methods can be registered separately.
+Header types and allowlist constants live alongside it in
+`src/hooks/beforeSource/types.ts`. It forwards the listed Commerce headers
 and headers beginning with `ac-` or `magento-` only to `CommerceCloudService`.
 The existing authentication hook, state, and custom resolvers remain enabled.
 
@@ -54,6 +58,82 @@ Mesh responses allow any CORS origin (without credentialed CORS) and include
 `Cache-Control: max-age=604800`. Review this seven-day cache policy before serving
 personalized responses. The supplied `mode: no-cors` response header is also included;
 it does not set a browser request's Fetch mode.
+
+## Mesh distributed tracing
+
+The mesh continues a browser W3C `traceparent` with an
+`api-mesh.graphql.<OPERATION>` server span. The blocking `beforeAll` hook,
+`beforeAll`, calls `traceRequestStart` to start it, then calls `commerceApiAuth`
+for authentication and returns its response unchanged. Trace startup and
+authentication each have their own method, composed by the single entry point.
+All three methods, `beforeAll`, `traceRequestStart` and `commerceApiAuth`, are exported from
+`src/hooks/beforeAll/index.ts`, built to `dist/hooks/beforeAll/index.js`.
+The plugin registers `./dist/hooks/beforeAll/index.js#beforeAll`; this
+method runs tracing and authentication in order
+without an unsupported array of `beforeAll` composers. IMS types and constants
+are kept alongside it in `src/hooks/beforeAll/types.ts`. The non-blocking `afterAll`
+composer calls `traceRequestEnd`, which closes the span, records GraphQL errors and exports one
+OTLP/HTTP JSON payload containing exactly one server span under service `api-mesh`.
+Both `afterAll` and `traceRequestEnd` are exported from
+`src/hooks/afterAll/index.ts`, built to `dist/hooks/afterAll/index.js`.
+The plugin registers `./dist/hooks/afterAll/index.js#afterAll`; this composer
+awaits trace completion internally and returns its hook response without modifying the
+GraphQL execution result. The runtime does not await the composer promise.
+Without a valid incoming `traceparent`, the mesh starts a new sampled root trace.
+Request state is shared between the separately bundled hooks using a request-keyed
+`WeakMap` on `globalThis`, then removed when the request span ends.
+
+There are no source tracing hooks, Commerce child spans, source HTTP-status
+attributes or upstream trace propagation. The source-specific
+`forwardCommerceHeaders` hook is solely for shopper authorization and store context.
+The mesh span measures total GraphQL execution including authentication and
+upstream work, but does not separate Commerce time from other mesh processing.
+
+Only `page.type` and `page.view_id` baggage values are accepted, URL-decoded and
+validated against `^[\w.-]{1,64}$`. Headers over 8,192 characters are ignored,
+entry properties are discarded, and the first valid value per key wins.
+Baggage is not forwarded to Commerce. CORS explicitly allows `traceparent`,
+`tracestate` and `baggage`. The `*` allowed-header entry preserves other client
+headers for the explicitly non-credentialed CORS policy; `authorization` is explicit
+because CORS does not treat it as a wildcard-covered header.
+`credentials: false` is intentional: shopper authentication uses headers, not
+cross-origin cookies. Storefront calls must not use `credentials: 'include'`.
+This overrides the installed GraphQL Yoga runtime's implicit credentialed default.
+
+Set `OTEL_TRACES_ENDPOINT` in `.env` to the full `/v1/traces` URL and optionally
+set `OTEL_TRACES_HEADERS` to comma-separated `name=value` authentication headers.
+`secrets.yaml` maps both into mesh secrets. An empty endpoint or an unsampled
+incoming trace skips export. The export request has a two-second timeout; failures
+are logged without changing authentication, source results, or shopper responses.
+`afterAll` is registered with `blocking: false` because it runs after GraphQL
+execution. The installed hooks plugin invokes the async local hook without waiting
+for export, so a slow collector does not hold up the response. Export is best-effort:
+completion is not guaranteed if the hosted runtime stops background work after the
+response. Validate this behavior in the Adobe-hosted environment before relying on
+trace delivery; this repository does not provide durable export or a background
+lifetime guarantee.
+
+For CI/CD, configure the same names as GitHub Environment secrets in `stage`
+and `prod`. The deployment step passes them as process environment variables,
+alongside the IMS credentials; the CLI resolves their references in `secrets.yaml`.
+No telemetry values are written into the workflow or printed in logs. PR checks
+do not require either secret and do not send traces to a live collector.
+
+Use a collector proxy for Dev/QA and AWS API Gateway for production. Expose only
+the intended OTLP route, protect it with appropriate access controls, and keep
+Grafana private. No proxy infrastructure is provisioned by this repository.
+GraphQL error messages can contain shopper input; apply collector-side scrubbing
+and restricted retention before enabling production export.
+
+Deploy the mesh CORS configuration before enabling storefront propagation.
+After configuring export, run `npm run build`, `npm run lint`,
+`npm run typecheck`, and `npm run test:coverage`. For live validation, send a
+named GraphQL operation with a sampled `traceparent` and page baggage, then check
+Tempo for one mesh server span with the supplied browser parent and trace ID,
+operation/page attributes, and GraphQL error status when applicable. There should
+be no Commerce client span and no new `traceparent` on the Commerce request.
+Live collector and Adobe-hosted validation require your environment endpoints
+and credentials; unit tests alone do not establish production readiness.
 
 ## Directory structure
 
@@ -82,7 +162,7 @@ it does not set a browser request's Fetch mode.
 `npm run build` (`scripts/build/index.ts`) auto-discovers entry points — you don't need to register new resolvers/hooks/schemas anywhere except `mesh.json`:
 
 - Every `.ts` file directly under `src/resolvers/` or `src/hooks/` is an entry point.
-- Every `index.ts` nested inside those directories (e.g. `src/hooks/beforeAll/commerceApiAuth/index.ts`) is also an entry point.
+- Every `index.ts` nested inside those directories (e.g. `src/hooks/beforeAll/index.ts`) is also an entry point.
 - Any other `.ts` file (e.g. a sibling `types.ts`) is treated as a helper and gets bundled in when imported — it is not compiled standalone.
 - Each entry point is bundled with esbuild (CJS, Node 18 target) into a mirrored path under `dist/`.
 - `.graphql` files under `src/schemas/` are copied as-is into `dist/schemas/`.
@@ -163,6 +243,17 @@ Add real load-testing scenarios here as you add resolvers/schemas that extend th
 11. `COMMERCE_STOREFRONT_ORIGIN`
 12. `COMMERCE_API_IMS_CLIENT_ID`
 13. `COMMERCE_API_IMS_CLIENT_SECRET`
+14. `OTEL_TRACES_ENDPOINT` (optional; full OTLP/HTTP URL ending in `/v1/traces`)
+15. `OTEL_TRACES_HEADERS` (optional; comma-separated `name=value` export headers)
+
+Set `OTEL_TRACES_ENDPOINT` to the appropriate collector proxy URL for each
+environment (production uses AWS API Gateway). Set `OTEL_TRACES_HEADERS` only if
+the proxy requires authentication, for example `Authorization=Bearer <token>`.
+Keep these values in environment secrets, not repository files. Missing secrets
+resolve to empty strings: an empty endpoint disables export, and empty headers
+send only `Content-Type: application/json`. Header values containing commas are
+not supported by this format. Configure proxy access controls before enabling
+export, and do not expose Grafana.
 
 Follow the [CICD guide](https://developer.adobe.com/graphql-mesh-gateway/gateway/cicd/) to learn more about acquiring these values.
 

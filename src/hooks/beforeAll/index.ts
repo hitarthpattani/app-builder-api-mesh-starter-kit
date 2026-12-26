@@ -7,7 +7,8 @@
  * expiry so subsequent requests reuse the same token without re-authenticating.
  */
 
-import { HookContext, HookResponse, MeshLogger, MeshState } from '../../../global-types';
+import { HookContext, HookResponse, MeshLogger, MeshState } from '../../global-types';
+import { startRequestSpan } from '../../lib/tracing';
 import {
   AUTH_HEADER,
   CachedTokenEnvelope,
@@ -227,4 +228,38 @@ export const commerceApiAuth = async ({
       message: `Commerce API auth failed: ${message}`,
     };
   }
+};
+
+/**
+ * Starts the mesh request span synchronously, continuing incoming trace context
+ * when valid. Missing requests and tracing failures are logged without blocking
+ * authentication or GraphQL execution.
+ *
+ * @param args.context Mesh request context containing request, params and logger.
+ */
+export const traceRequestStart = ({ context }: { context: HookContext }): void => {
+  if (!context.request) {
+    context.logger?.warn('[tracing] beforeAll skipped: no request available');
+  } else {
+    try {
+      startRequestSpan(context.request, context.params);
+    } catch (err) {
+      context.logger?.warn(
+        `[tracing] beforeAll failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+};
+
+/**
+ * Mesh beforeAll composer. Starts tracing before authentication so the span
+ * includes authentication time, then returns the authentication response unchanged
+ * to preserve downstream headers and blocking-hook errors.
+ *
+ * @param args.context Mesh request context shared by tracing and authentication.
+ * @returns Authentication hook response, including token headers or an error.
+ */
+export const beforeAll = async ({ context }: { context: HookContext }): Promise<HookResponse> => {
+  traceRequestStart({ context });
+  return commerceApiAuth({ context });
 };

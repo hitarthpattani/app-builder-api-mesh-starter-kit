@@ -1,6 +1,23 @@
-import { forwardCommerceHeaders } from '../../../../src/hooks/beforeSource/forwardCommerceHeaders';
+import { forwardCommerceHeaders } from '../../../src/hooks/beforeSource';
 
 describe('forwardCommerceHeaders', () => {
+  it('forwards headers without trace propagation', () => {
+    const context = {
+      headers: {
+        authorization: 'Bearer shopper-token',
+        store: 'default',
+        traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+        tracestate: 'vendor=value',
+        baggage: 'page.type=cart',
+      },
+    };
+    const response = forwardCommerceHeaders({ context });
+    expect(response.data?.request.headers).toEqual({
+      authorization: 'Bearer shopper-token',
+      store: 'default',
+    });
+  });
+
   it.each([
     'store',
     'authorization',

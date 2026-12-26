@@ -28,16 +28,20 @@
       {
         "hooks": {
           "beforeAll": {
-            "composer": "./dist/hooks/beforeAll/commerceApiAuth/index.js#commerceApiAuth",
+            "composer": "./dist/hooks/beforeAll/index.js#beforeAll",
             "blocking": true
           },
           "beforeSource": {
             "CommerceCloudService": [
               {
-                "composer": "./dist/hooks/beforeSource/forwardCommerceHeaders/index.js#forwardCommerceHeaders",
+                "composer": "./dist/hooks/beforeSource/index.js#forwardCommerceHeaders",
                 "blocking": true
               }
             ]
+          },
+          "afterAll": {
+            "composer": "./dist/hooks/afterAll/index.js#afterAll",
+            "blocking": false
           }
         }
       }
@@ -52,7 +56,15 @@
         "mode": "no-cors"
       },
       "CORS": {
+        "credentials": false,
         "methods": ["GET", "POST", "PUT", "HEAD", "OPTIONS"],
+        "allowedHeaders": [
+          "*",
+          "authorization",
+          "traceparent",
+          "tracestate",
+          "baggage"
+        ],
         "exposedHeaders": [
           "Content-Range",
           "X-Content-Range",

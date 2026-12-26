@@ -1,10 +1,10 @@
-import { commerceApiAuth } from '../../../../src/hooks/beforeAll/commerceApiAuth';
+import { commerceApiAuth } from '../../../src/hooks/beforeAll';
 import {
   IMS_TOKEN_URL,
   STATE_TOKEN_KEY,
   TOKEN_EXPIRY_SAFETY_SECONDS,
-} from '../../../../src/hooks/beforeAll/commerceApiAuth/types';
-import type { HookContext, MeshState } from '../../../../src/global-types';
+} from '../../../src/hooks/beforeAll/types';
+import type { HookContext, MeshState } from '../../../src/global-types';
 
 const buildState = (overrides: Partial<MeshState> = {}): MeshState => ({
   get: jest.fn().mockResolvedValue(null),

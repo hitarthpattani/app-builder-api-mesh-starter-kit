@@ -22,6 +22,8 @@ export interface HookContext {
   secrets: Record<string, string>;
   state: MeshState;
   logger?: MeshLogger;
+  request?: { headers: { get: (name: string) => string | null } };
+  params?: { operationName?: string; query?: string };
 }
 
 /**
@@ -40,4 +42,9 @@ export interface HookResponse<Data = { headers: Record<string, string> }> {
   status: 'SUCCESS' | 'ERROR';
   message: string;
   data?: Data;
+}
+
+export interface AfterAllHookPayload {
+  context: Pick<HookContext, 'secrets' | 'logger' | 'request'>;
+  result?: { errors?: ReadonlyArray<{ message?: string }> };
 }

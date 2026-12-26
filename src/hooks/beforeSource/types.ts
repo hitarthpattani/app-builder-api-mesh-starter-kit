@@ -4,7 +4,7 @@
  * envelope lives in `src/global-types.ts`.
  */
 
-import type { HookResponse } from '../../../global-types';
+import type { HookResponse } from '../../global-types';
 
 /** Commerce header namespaces allowed in addition to exact header names. */
 export const ALLOWED_PREFIXES = ['ac-', 'magento-'];

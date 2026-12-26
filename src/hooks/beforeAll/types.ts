@@ -1,6 +1,6 @@
 /**
  * Shared constants and IMS-specific type definitions used by the
- * `commerceApiAuth` beforeAll hook. Mesh runtime types (HookContext,
+ * consolidated beforeAll hooks. Mesh runtime types (HookContext,
  * HookResponse, MeshLogger, MeshState) live in `src/global-types.ts`.
  */
 

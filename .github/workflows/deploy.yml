@@ -82,3 +82,5 @@ jobs:
         env:
           COMMERCE_API_IMS_CLIENT_ID: ${{ secrets.COMMERCE_API_IMS_CLIENT_ID }}
           COMMERCE_API_IMS_CLIENT_SECRET: ${{ secrets.COMMERCE_API_IMS_CLIENT_SECRET }}
+          OTEL_TRACES_ENDPOINT: ${{ secrets.OTEL_TRACES_ENDPOINT }}
+          OTEL_TRACES_HEADERS: ${{ secrets.OTEL_TRACES_HEADERS }}
