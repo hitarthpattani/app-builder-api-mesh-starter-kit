@@ -12,6 +12,7 @@
 import type {
   AttributeValue,
   RequestTrace,
+  RequestTracingState,
   SpanRecord,
   TraceableRequest,
   TraceContext,
@@ -48,11 +49,11 @@ const TRACESTATE_VALUE_PATTERN = /^[\x20-\x7e]{0,255}[\x21-\x7e]$/;
  * Shares request-local state across separately bundled lifecycle hooks.
  * Weak keys avoid retaining requests if execution never reaches afterAll.
  */
-const getTraceRegistry = (): WeakMap<object, RequestTrace> => {
+const getTraceRegistry = (): WeakMap<object, RequestTracingState> => {
   const runtimeState = globalThis as typeof globalThis & {
-    [TRACE_REGISTRY_KEY]?: WeakMap<object, RequestTrace>;
+    [TRACE_REGISTRY_KEY]?: WeakMap<object, RequestTracingState>;
   };
-  return (runtimeState[TRACE_REGISTRY_KEY] ??= new WeakMap<object, RequestTrace>());
+  return (runtimeState[TRACE_REGISTRY_KEY] ??= new WeakMap<object, RequestTracingState>());
 };
 
 /**
@@ -145,21 +146,40 @@ export const parseTracestate = (value: string | null | undefined): string => {
  * Reconstructs baggage from validated page keys rather than forwarding raw input.
  *
  * @param request Incoming request containing optional state and baggage.
- * @param requestTrace Mesh trace whose span will parent downstream operations.
+ * @param requestTrace Optional mesh trace; without one, preserves validated incoming context.
  * @returns Headers to merge into the beforeAll SUCCESS response.
  */
 export const buildTracePropagationHeaders = (
   request: TraceableRequest,
-  requestTrace: RequestTrace,
-): TracePropagationHeaders => ({
-  traceparent: `00-${requestTrace.traceId}-${requestTrace.request.spanId}-${requestTrace.sampled ? '01' : '00'}`,
-  tracestate: requestTrace.request.parentSpanId
-    ? parseTracestate(request.headers.get('tracestate'))
-    : '',
-  baggage: Object.entries(parseBaggage(request.headers.get('baggage')))
-    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
-    .join(','),
-});
+  requestTrace?: RequestTrace,
+): TracePropagationHeaders => {
+  const incomingTraceparent = (request.headers.get('traceparent') ?? '').trim();
+  const validIncomingContext = parseTraceparent(incomingTraceparent);
+  return {
+    traceparent: requestTrace
+      ? `00-${requestTrace.traceId}-${requestTrace.request.spanId}-${requestTrace.sampled ? '01' : '00'}`
+      : validIncomingContext
+        ? incomingTraceparent
+        : '',
+    tracestate: (requestTrace ? requestTrace.request.parentSpanId : validIncomingContext)
+      ? parseTracestate(request.headers.get('tracestate'))
+      : '',
+    baggage: Object.entries(parseBaggage(request.headers.get('baggage')))
+      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+      .join(','),
+  };
+};
+
+/** Saves validated headers for source hooks without requiring a mesh span. */
+export const setTracePropagationHeaders = (
+  request: TraceableRequest,
+  headers: TracePropagationHeaders,
+): void => {
+  const registry = getTraceRegistry();
+  const state = registry.get(request) ?? {};
+  state.propagationHeaders = headers;
+  registry.set(request, state);
+};
 
 /**
  * Reads the headers prepared by beforeAll from the shared request registry.
@@ -187,7 +207,7 @@ export const startRequestSpan = (
   graphqlParams?: { operationName?: string; query?: string },
 ): RequestTrace => {
   const traceRegistry = getTraceRegistry();
-  const existingTrace = traceRegistry.get(request);
+  const existingTrace = traceRegistry.get(request)?.trace;
   if (existingTrace) return existingTrace;
 
   const incomingTraceContext = parseTraceparent(request.headers.get('traceparent'));
@@ -214,7 +234,7 @@ export const startRequestSpan = (
       attributes,
     },
   };
-  traceRegistry.set(request, requestTrace);
+  traceRegistry.set(request, { ...traceRegistry.get(request), trace: requestTrace });
   return requestTrace;
 };
 
@@ -312,12 +332,16 @@ export const endRequestSpan = async (
   logger?: MeshLogger,
 ): Promise<void> => {
   const traceRegistry = getTraceRegistry();
-  const requestTrace = traceRegistry.get(request);
+  const requestTrace = traceRegistry.get(request)?.trace;
+  traceRegistry.delete(request);
   if (!requestTrace) {
-    logger?.warn('[endRequestSpan] Skipped: no request span available');
+    if (!secrets[OTEL_ENDPOINT_SECRET]?.trim()) {
+      logger?.log('[endRequestSpan] Mesh tracing disabled; propagation state cleared');
+    } else {
+      logger?.warn('[endRequestSpan] Skipped: no request span available');
+    }
     return;
   }
-  traceRegistry.delete(request);
   requestTrace.request.endMs = Date.now();
   if (outcome.errors?.length) {
     requestTrace.request.error = outcome.errors[0]?.message || 'GraphQL error';

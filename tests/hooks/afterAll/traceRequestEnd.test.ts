@@ -5,7 +5,7 @@ import type { AfterAllHookPayload } from '../../../src/global-types';
 const payloadOf = (): AfterAllHookPayload => ({
   context: {
     request: new Request('https://mesh.test/graphql'),
-    secrets: {},
+    secrets: { OTEL_TRACES_ENDPOINT: 'https://collector.test/v1/traces' },
     logger: { warn: jest.fn(), error: jest.fn(), log: jest.fn() },
   },
   result: { errors: [{ message: 'GraphQL failure' }] },

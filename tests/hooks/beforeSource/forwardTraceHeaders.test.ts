@@ -12,6 +12,7 @@ const PARENT_ID = '1111111111111111';
 const emptyHeaders = { traceparent: '', tracestate: '', baggage: '' };
 const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
 const state = { get: jest.fn(), put: jest.fn() };
+const secrets = { OTEL_TRACES_ENDPOINT: 'https://collector.test/v1/traces' };
 
 describe('forwardTraceHeaders', () => {
   it.each(['01', '00'])('reuses beforeAll headers across source requests, sampled %s', (flags) => {
@@ -25,7 +26,7 @@ describe('forwardTraceHeaders', () => {
         'ac-custom': 'value',
       },
     });
-    const prepared = traceRequestStart({ context: { request, secrets: {}, state, logger } });
+    const prepared = traceRequestStart({ context: { request, secrets, state, logger } });
     expect(prepared).toEqual({
       traceparent: expect.stringMatching(new RegExp(`^00-${TRACE_ID}-[0-9a-f]{16}-${flags}$`)),
       tracestate: 'vendor=value',
@@ -58,7 +59,7 @@ describe('forwardTraceHeaders', () => {
     const request = new Request('https://mesh.test/graphql', {
       headers: { traceparent: 'invalid', tracestate: 'vendor=value', baggage: 'user.id=private' },
     });
-    const prepared = traceRequestStart({ context: { request, secrets: {}, state } });
+    const prepared = traceRequestStart({ context: { request, secrets, state } });
     expect(forwardTraceHeaders({ context: { request } }).data?.request.headers).toEqual(prepared);
     expect(prepared.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
     expect(prepared.tracestate).toBe('');
@@ -93,7 +94,7 @@ describe('forwardTraceHeaders', () => {
 
   it('isolates requests and removes prepared headers when the mesh span ends', async () => {
     const request = new Request('https://mesh.test/graphql');
-    traceRequestStart({ context: { request, secrets: {}, state } });
+    traceRequestStart({ context: { request, secrets, state } });
     const other = new Request(request);
     expect(
       forwardTraceHeaders({ context: { request } }).data?.request.headers.traceparent,

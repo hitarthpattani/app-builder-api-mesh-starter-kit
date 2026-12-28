@@ -53,9 +53,11 @@ describe('commerceApiAuth', () => {
       const result = await commerceApiAuth({ context });
 
       expect(result).toEqual({ 'x-commerce-auth-token': '' });
-      expect(context.logger?.warn).toHaveBeenCalledWith(
+      expect(context.logger?.log).toHaveBeenCalledWith(
         expect.stringContaining('IMS credentials missing'),
       );
+      expect(context.logger?.warn).not.toHaveBeenCalled();
+      expect(context.logger?.error).not.toHaveBeenCalled();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 

@@ -1,6 +1,8 @@
 import {
   buildOtlpPayload,
   buildTracePropagationHeaders,
+  getTracePropagationHeaders,
+  setTracePropagationHeaders,
   endRequestSpan,
   parseBaggage,
   parseHeaderList,
@@ -24,6 +26,83 @@ describe('request-only mesh tracing', () => {
   };
   beforeEach(() => {
     fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+  });
+
+  it.each(['00', '01', '03', 'ff'])(
+    'preserves validated incoming IDs and flags without a mesh span: %s',
+    (flags) => {
+      const traceparent = `00-${TRACE_ID}-${PARENT_ID}-${flags}`;
+      const request = requestOf({
+        traceparent: ` ${traceparent} `,
+        tracestate: ' vendor=value ',
+        baggage: 'page.type=cart,page.view_id=ab%2D12,user.id=private',
+      });
+      const headersBefore = Array.from(request.headers.entries());
+      expect(buildTracePropagationHeaders(request)).toEqual({
+        traceparent,
+        tracestate: 'vendor=value',
+        baggage: 'page.type=cart,page.view_id=ab-12',
+      });
+      expect(Array.from(request.headers.entries())).toEqual(headersBefore);
+    },
+  );
+
+  it.each([undefined, '', 'invalid', `00-${'0'.repeat(32)}-${PARENT_ID}-01`])(
+    'does not create a root for invalid or absent incoming context: %p',
+    (traceparent) => {
+      const request = requestOf({
+        ...(traceparent === undefined ? {} : { traceparent }),
+        tracestate: 'vendor=value',
+        baggage: 'page.type=cart,user.id=private',
+      });
+      expect(buildTracePropagationHeaders(request)).toEqual({
+        traceparent: '',
+        tracestate: '',
+        baggage: 'page.type=cart',
+      });
+    },
+  );
+
+  it('discards invalid vendor state during passthrough', () => {
+    expect(
+      buildTracePropagationHeaders(
+        requestOf({
+          traceparent: `00-${TRACE_ID}-${PARENT_ID}-01`,
+          tracestate: 'invalid',
+        }),
+      ).tracestate,
+    ).toBe('');
+  });
+
+  it('updates propagation snapshots without requiring a mesh span and cleans them up', async () => {
+    const request = requestOf();
+    const headers = buildTracePropagationHeaders(request);
+    setTracePropagationHeaders(request, headers);
+    expect(getTracePropagationHeaders(request)).toEqual(headers);
+    const updated = { ...headers, baggage: 'page.type=cart' };
+    setTracePropagationHeaders(request, updated);
+    expect(getTracePropagationHeaders(request)).toEqual(updated);
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    await endRequestSpan(request, {}, {}, logger);
+    expect(getTracePropagationHeaders(request)).toBeUndefined();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.log).toHaveBeenCalledWith(
+      '[endRequestSpan] Mesh tracing disabled; propagation state cleared',
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('cleans passthrough state without a logger, even if tracing configuration changes', async () => {
+    const request = requestOf();
+    setTracePropagationHeaders(request, buildTracePropagationHeaders(request));
+    await endRequestSpan(request, {}, {});
+    expect(getTracePropagationHeaders(request)).toBeUndefined();
+    setTracePropagationHeaders(request, buildTracePropagationHeaders(request));
+    const trace = startRequestSpan(request);
+    expect(getTracePropagationHeaders(request)).toBeDefined();
+    expect(startRequestSpan(request)).toBe(trace);
+    await endRequestSpan(request, {}, secrets);
+    expect(getTracePropagationHeaders(request)).toBeUndefined();
   });
 
   it('normalizes valid tracestate while preserving vendor order', () => {

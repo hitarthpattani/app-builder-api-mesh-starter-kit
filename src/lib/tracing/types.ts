@@ -122,11 +122,11 @@ export interface RequestTrace {
   traceId: string;
   sampled: boolean;
   request: SpanRecord;
+}
 
-  /**
-   * Validated downstream headers prepared by beforeAll.
-   * Source hooks reuse this snapshot without starting spans or reading raw input.
-   */
+/** Request-local propagation snapshot with a span only when mesh tracing is enabled. */
+export interface RequestTracingState {
+  trace?: RequestTrace;
   propagationHeaders?: TracePropagationHeaders;
 }
 

@@ -8,7 +8,12 @@
  */
 
 import { HookContext, HookResponse, MeshLogger, MeshState } from '../../global-types';
-import { buildTracePropagationHeaders, startRequestSpan } from '../../lib/tracing';
+import {
+  buildTracePropagationHeaders,
+  setTracePropagationHeaders,
+  startRequestSpan,
+} from '../../lib/tracing';
+import { OTEL_ENDPOINT_SECRET } from '../../lib/tracing/types';
 import type { TracePropagationHeaders } from '../../lib/tracing/types';
 import {
   AUTH_HEADER,
@@ -179,7 +184,7 @@ const fetchAndCacheToken = async (
  * Does not format mesh responses; authentication failures propagate to beforeAll.
  *
  * Behaviour summary:
- *  - Missing IMS credentials: logs a warning and returns an empty token header.
+ *  - Missing IMS credentials: logs an informational message and returns an empty token header.
  *  - IMS request fails: throws so beforeAll can return the mesh ERROR response.
  *  - Otherwise: returns a header map containing the access token.
  *
@@ -197,7 +202,7 @@ export const commerceApiAuth = async ({
 
   const credentials = getImsCredentials(secrets);
   if (!credentials) {
-    logger?.warn('[commerceApiAuth] IMS credentials missing or empty; skipping token generation');
+    logger?.log('[commerceApiAuth] IMS credentials missing or empty; skipping token generation');
     return { [AUTH_HEADER]: '' };
   }
 
@@ -216,8 +221,8 @@ export const commerceApiAuth = async ({
 };
 
 /**
- * Starts the mesh request span synchronously, continuing incoming trace context
- * when valid, then builds validated downstream propagation headers.
+ * Starts a mesh span only with a configured endpoint. Otherwise forwards
+ * validated incoming context without inserting an unexported mesh span.
  * Missing requests and tracing failures are logged without blocking authentication.
  *
  * @param args.context Mesh request context containing request, params and logger.
@@ -228,16 +233,21 @@ export const traceRequestStart = ({
 }: {
   context: HookContext;
 }): TracePropagationHeaders => {
-  const { request, params, logger } = context;
+  const { request, params, secrets, logger } = context;
+  const enabled = Boolean(secrets[OTEL_ENDPOINT_SECRET]?.trim());
+  if (!enabled) {
+    logger?.log('[traceRequestStart] Mesh tracing disabled; preserving validated incoming context');
+  }
   if (!request) {
-    logger?.warn('[traceRequestStart] Skipped: no request available');
+    if (enabled) logger?.warn('[traceRequestStart] Skipped: no request available');
   } else {
     try {
-      logger?.log('[traceRequestStart] Preparing request span and propagation headers');
-      const requestTrace = startRequestSpan(request, params);
+      if (enabled)
+        logger?.log('[traceRequestStart] Preparing request span and propagation headers');
+      const requestTrace = enabled ? startRequestSpan(request, params) : undefined;
       const propagationHeaders = buildTracePropagationHeaders(request, requestTrace);
-      requestTrace.propagationHeaders = propagationHeaders;
-      logger?.log('[traceRequestStart] Request span and propagation headers prepared');
+      setTracePropagationHeaders(request, propagationHeaders);
+      if (enabled) logger?.log('[traceRequestStart] Request span and propagation headers prepared');
       return propagationHeaders;
     } catch (err) {
       logger?.warn(

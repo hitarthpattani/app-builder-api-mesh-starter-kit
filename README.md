@@ -49,7 +49,7 @@ The existing authentication hook, state, and custom resolvers remain enabled.
 
 The `commerceApiAuth` method reads IMS S2S credentials from mesh secrets,
 reuses a valid token from mesh state or fetches and caches a fresh one, and returns
-a header map with `x-commerce-auth-token`. Missing credentials log a warning and
+a header map with `x-commerce-auth-token`. Missing credentials log an informational message and
 return an empty token header; IMS failures throw to the `beforeAll` composer.
 The composer owns response formatting: it merges authentication and tracing header
 maps into `data.headers` on success, or logs the failure and returns `ERROR`.
@@ -79,7 +79,7 @@ it does not set a browser request's Fetch mode.
 
 ## Mesh distributed tracing
 
-The mesh continues a browser W3C `traceparent` with an
+With `OTEL_TRACES_ENDPOINT` configured, the mesh continues a browser W3C `traceparent` with an
 `api-mesh.graphql.<OPERATION>` server span. The blocking `beforeAll` hook,
 `beforeAll`, calls `traceRequestStart` to start it, then calls `commerceApiAuth`
 for authentication headers. It passes the merged header maps to `successWithHeaders`
@@ -99,9 +99,9 @@ Both `afterAll` and `traceRequestEnd` are exported from
 The plugin registers `./dist/hooks/afterAll/index.js#afterAll`; this composer
 awaits trace completion internally and returns its hook response without modifying the
 GraphQL execution result. The runtime does not await the composer promise.
-Without a valid incoming `traceparent`, the mesh starts a new sampled root trace.
+When enabled, without a valid incoming `traceparent`, the mesh starts a new sampled root trace.
 Request state is shared between the separately bundled hooks using a request-keyed
-`WeakMap` on `globalThis`, then removed when the request span ends.
+`WeakMap` on `globalThis`, then removed by `afterAll`.
 The tracing library keeps serialization and random-ID helpers private. Export
 headers are normalized case-insensitively and JSON content type is enforced,
 regardless of any content-type supplied in `OTEL_TRACES_HEADERS`.
@@ -112,7 +112,7 @@ page `baggage` into mesh context and saves the same headers in request-local sta
 The shared blocking `forwardTraceHeaders` beforeSource hook forwards that snapshot
 on each upstream request, without source `operationHeaders` trace mappings.
 The outgoing trace ID and sampling flag are
-preserved; its parent ID is the mesh span ID, not the incoming browser span ID.
+preserved; when enabled, its parent ID is the mesh span ID, not the incoming browser span ID.
 Vendor state is discarded for new traces or if invalid, over 512 characters, or
 over 32 members. Only validated `page.type` and `page.view_id` baggage is forwarded.
 The source-specific
@@ -133,8 +133,15 @@ This overrides the installed GraphQL Yoga runtime's implicit credentialed defaul
 
 Set `OTEL_TRACES_ENDPOINT` in `.env` to the full `/v1/traces` URL and optionally
 set `OTEL_TRACES_HEADERS` to comma-separated `name=value` authentication headers.
-`secrets.yaml` maps both into mesh secrets. An empty endpoint or an unsampled
-incoming trace skips export. The export request has a two-second timeout; failures
+`secrets.yaml` maps both into mesh secrets. A missing, empty, or whitespace-only
+endpoint disables mesh span creation and export, not propagation. In that mode,
+`beforeAll` preserves the validated incoming `traceparent` (including its parent ID
+and flags), validated `tracestate`, and sanitized page baggage. Invalid or absent
+trace context is suppressed without creating a new root. Only a header snapshot
+is stored for source hooks; `afterAll` clears it without missing-span warnings.
+Authentication and Commerce header forwarding remain unchanged. This avoids
+inserting a mesh parent span that will never be exported. With an endpoint configured,
+an unsampled incoming trace still skips export. The export request has a two-second timeout; failures
 are logged without changing authentication, source results, or shopper responses.
 `afterAll` is registered with `blocking: false` because it runs after GraphQL
 execution. The installed hooks plugin invokes the async local hook without waiting
