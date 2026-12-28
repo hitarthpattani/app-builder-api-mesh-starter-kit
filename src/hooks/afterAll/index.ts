@@ -12,22 +12,18 @@ export const traceRequestEnd = async ({
   context,
   result,
 }: AfterAllHookPayload): Promise<HookResponse> => {
-  if (!context.request) {
-    context.logger?.warn('[tracing] afterAll skipped: no request available');
+  const { request, secrets, logger } = context;
+  if (!request) {
+    logger?.warn('[traceRequestEnd] Skipped: no request available');
     return { status: 'SUCCESS', message: 'Request tracing skipped: no request' };
   }
   try {
-    await endRequestSpan(
-      context.request,
-      { errors: result?.errors },
-      context.secrets,
-      context.logger,
-    );
+    logger?.log('[traceRequestEnd] Closing request span and processing trace export');
+    await endRequestSpan(request, { errors: result?.errors }, secrets, logger);
+    logger?.log('[traceRequestEnd] Trace processing completed');
     return { status: 'SUCCESS', message: 'Trace processing completed' };
   } catch (err) {
-    context.logger?.warn(
-      `[tracing] afterAll failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    logger?.warn(`[traceRequestEnd] Failed: ${err instanceof Error ? err.message : String(err)}`);
     return { status: 'SUCCESS', message: 'Request tracing skipped after failure' };
   }
 };
@@ -40,5 +36,10 @@ export const traceRequestEnd = async ({
  * @param args Mesh request context and GraphQL execution result.
  * @returns Trace completion hook response.
  */
-export const afterAll = async (args: AfterAllHookPayload): Promise<HookResponse> =>
-  traceRequestEnd(args);
+export const afterAll = async (args: AfterAllHookPayload): Promise<HookResponse> => {
+  const { logger } = args.context;
+  logger?.log('[afterAll] Running request trace completion');
+  const response = await traceRequestEnd(args);
+  logger?.log(`[afterAll] ${response.message}`);
+  return response;
+};

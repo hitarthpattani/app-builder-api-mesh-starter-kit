@@ -41,6 +41,11 @@ describe('forwardTraceHeaders', () => {
       expect(response.data?.request.headers).toEqual(prepared);
       expect(response.data?.request.headers).not.toBe(prepared);
     }
+    expect(logger.log).toHaveBeenCalledWith(
+      '[forwardTraceHeaders] Prepared trace headers forwarded',
+    );
+    expect(JSON.stringify(logger.log.mock.calls)).not.toContain(TRACE_ID);
+    expect(JSON.stringify(logger.log.mock.calls)).not.toContain('page.type');
     expect(forwardCommerceHeaders({ context: { request } }).data?.request.headers).toEqual({
       authorization: 'Bearer shopper',
       store: 'default',
@@ -65,8 +70,9 @@ describe('forwardTraceHeaders', () => {
       emptyHeaders,
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      '[tracing] beforeSource skipped: no prepared trace headers available',
+      '[forwardTraceHeaders] Skipped: no prepared trace headers available',
     );
+    expect(logger.log).not.toHaveBeenCalled();
   });
 
   it('does not start tracing or forward raw input when beforeAll has not prepared headers', () => {

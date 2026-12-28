@@ -26,7 +26,12 @@ describe('beforeAll', () => {
       status: 'ERROR',
       message: `Commerce API auth failed: ${message}`,
     });
-    expect(context.logger?.error).toHaveBeenCalledWith(`[commerceApiAuth] ${message}`);
+    expect(context.logger?.error).toHaveBeenCalledWith(
+      `[beforeAll] Commerce API auth failed: ${message}`,
+    );
+    expect(context.logger?.log).not.toHaveBeenCalledWith(
+      '[beforeAll] Tracing and authentication headers composed',
+    );
     delete context.logger;
     expect(await beforeAll({ context })).toEqual({
       status: 'ERROR',
@@ -68,6 +73,17 @@ describe('beforeAll', () => {
       tracestate: 'vendor=value',
       baggage: 'page.type=cart,page.view_id=abc123',
     });
+    expect(context.logger?.log).toHaveBeenCalledWith(
+      '[beforeAll] Composing tracing and authentication headers',
+    );
+    expect(context.logger?.log).toHaveBeenCalledWith(
+      '[beforeAll] Tracing and authentication headers composed',
+    );
+    expect(context.logger?.log).toHaveBeenCalledWith(
+      '[traceRequestStart] Request span and propagation headers prepared',
+    );
+    expect(JSON.stringify((context.logger?.log as jest.Mock).mock.calls)).not.toContain(traceId);
+    expect(JSON.stringify((context.logger?.log as jest.Mock).mock.calls)).not.toContain('private');
   });
 
   it('keeps traceRequestStart independent of authentication', () => {
@@ -144,7 +160,7 @@ describe('beforeAll', () => {
       expect(start).not.toHaveBeenCalled();
       if (withLogger)
         expect(context.logger?.warn).toHaveBeenCalledWith(
-          '[tracing] beforeAll skipped: no request available',
+          '[traceRequestStart] Skipped: no request available',
         );
     },
   );
@@ -160,7 +176,7 @@ describe('beforeAll', () => {
       const context = contextOf();
       expect((await beforeAll({ context })).status).toBe('SUCCESS');
       expect(context.logger?.warn).toHaveBeenCalledWith(
-        '[tracing] beforeAll failed: tracing failure',
+        '[traceRequestStart] Failed: tracing failure',
       );
       delete context.logger;
       expect((await beforeAll({ context })).status).toBe('SUCCESS');

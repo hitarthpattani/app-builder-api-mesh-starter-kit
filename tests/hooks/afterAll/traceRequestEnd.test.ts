@@ -27,6 +27,21 @@ describe('traceRequestEnd', () => {
       payload.context.logger,
     );
     expect(JSON.stringify(payload.result)).toBe(resultBefore);
+    expect(payload.context.logger?.log).toHaveBeenCalledWith(
+      '[afterAll] Running request trace completion',
+    );
+    expect(payload.context.logger?.log).toHaveBeenCalledWith(
+      '[traceRequestEnd] Closing request span and processing trace export',
+    );
+    expect(payload.context.logger?.log).toHaveBeenCalledWith(
+      '[traceRequestEnd] Trace processing completed',
+    );
+    expect(payload.context.logger?.log).toHaveBeenCalledWith(
+      '[afterAll] Trace processing completed',
+    );
+    expect(JSON.stringify((payload.context.logger?.log as jest.Mock).mock.calls)).not.toContain(
+      'GraphQL failure',
+    );
   });
 
   it('waits for export completion', async () => {
@@ -64,15 +79,28 @@ describe('traceRequestEnd', () => {
     const payload = payloadOf();
     delete payload.context.request;
     if (!withLogger) delete payload.context.logger;
-    expect((await traceRequestEnd(payload)).message).toContain('no request');
-    if (withLogger) expect(payload.context.logger?.warn).toHaveBeenCalled();
+    expect((await afterAllHook(payload)).message).toContain('no request');
+    if (withLogger) {
+      expect(payload.context.logger?.warn).toHaveBeenCalledWith(
+        '[traceRequestEnd] Skipped: no request available',
+      );
+      expect(payload.context.logger?.log).toHaveBeenCalledWith(
+        '[afterAll] Request tracing skipped: no request',
+      );
+    }
   });
 
   it.each([new Error('failure'), 'failure'])('isolates tracing failure %p', async (failure) => {
     jest.spyOn(tracing, 'endRequestSpan').mockRejectedValue(failure);
     const payload = payloadOf();
-    expect((await traceRequestEnd(payload)).message).toContain('failure');
-    expect(payload.context.logger?.warn).toHaveBeenCalledWith(expect.stringContaining('failure'));
+    expect((await afterAllHook(payload)).message).toContain('failure');
+    expect(payload.context.logger?.warn).toHaveBeenCalledWith('[traceRequestEnd] Failed: failure');
+    expect(payload.context.logger?.log).not.toHaveBeenCalledWith(
+      '[traceRequestEnd] Trace processing completed',
+    );
+    expect(payload.context.logger?.log).toHaveBeenCalledWith(
+      '[afterAll] Request tracing skipped after failure',
+    );
     delete payload.context.logger;
     expect((await traceRequestEnd(payload)).status).toBe('SUCCESS');
   });

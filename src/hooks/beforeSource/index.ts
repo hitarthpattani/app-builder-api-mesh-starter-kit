@@ -22,7 +22,7 @@ import type { HookResponse } from '../../global-types';
  * expose augmented context headers. Missing state is logged and raw trace
  * headers are suppressed without blocking the source request.
  *
- * @param args.context Original mesh request and optional warning logger.
+ * @param args.context Original mesh request and optional mesh logger.
  * @returns SUCCESS response containing outgoing trace headers.
  */
 export const forwardTraceHeaders = ({
@@ -30,11 +30,12 @@ export const forwardTraceHeaders = ({
 }: {
   context: ForwardTraceHeadersContext;
 }): HookResponse<{ request: { headers: Record<string, string> } }> => {
-  const propagationHeaders = context.request
-    ? getTracePropagationHeaders(context.request)
-    : undefined;
+  const { request, logger } = context;
+  const propagationHeaders = request ? getTracePropagationHeaders(request) : undefined;
   if (!propagationHeaders) {
-    context.logger?.warn('[tracing] beforeSource skipped: no prepared trace headers available');
+    logger?.warn('[forwardTraceHeaders] Skipped: no prepared trace headers available');
+  } else {
+    logger?.log('[forwardTraceHeaders] Prepared trace headers forwarded');
   }
   return {
     status: 'SUCCESS',
@@ -93,10 +94,15 @@ export const forwardCommerceHeaders = ({
 }: {
   context: ForwardCommerceHeadersContext;
 }): ForwardCommerceHeadersResponse => {
+  const { logger } = context;
+  if (!context.headers && !context.request?.headers) {
+    logger?.warn('[forwardCommerceHeaders] No client headers available; forwarding empty map');
+  }
   const headers: Record<string, string> = {};
   clientHeadersOf(context).forEach(([name, value]) => {
     if (value && isAllowed(name.toLowerCase())) headers[name] = value;
   });
+  logger?.log(`[forwardCommerceHeaders] Forwarded ${Object.keys(headers).length} Commerce headers`);
   return {
     status: 'SUCCESS',
     message: 'Commerce headers forwarded',

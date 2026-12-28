@@ -59,6 +59,19 @@ headers, and returns the allowlisted headers in `data.request.headers`. It does
 not add `x-commerce-auth-token` to its allowlist or replace shopper authorization
 with the IMS token. Both hooks use named TypeScript exports and the existing build.
 
+### Hook logging
+
+Hooks use the optional `context.logger` supplied by API Mesh, following the
+`commerceApiAuth` pattern. Each message is prefixed with its owning method name.
+`log` reports normal progress and outcomes, `warn` reports recoverable failures
+or unavailable request state, and `error` reports authentication failures at the
+`beforeAll` composer boundary. Helpers receive the same logger; `endRequestSpan`
+reports span closure, disabled or unsampled exports, and collector outcomes.
+`forwardCommerceHeaders` logs only the forwarded header count, not header values.
+Logs do not dump credentials, tokens, request headers, baggage, GraphQL results,
+or collector configuration. No logger is required, and logging does not change
+hook responses, header selection, or best-effort trace export behavior.
+
 Mesh responses allow any CORS origin (without credentialed CORS) and include
 `Cache-Control: max-age=604800`. Review this seven-day cache policy before serving
 personalized responses. The supplied `mode: no-cors` response header is also included;

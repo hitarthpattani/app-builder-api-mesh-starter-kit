@@ -17,6 +17,7 @@ import type {
   TraceContext,
   TracePropagationHeaders,
 } from './types';
+import type { MeshLogger } from '../../global-types';
 import {
   BAGGAGE_ATTRIBUTE_KEYS,
   BAGGAGE_VALUE_PATTERN,
@@ -302,28 +303,42 @@ export const parseHeaderList = (headerList?: string): Record<string, string> => 
  * @param request Registry key used when the request span started.
  * @param outcome GraphQL execution errors, if present.
  * @param secrets Export endpoint and optional authentication headers.
- * @param logger Optional mesh warning logger.
+ * @param logger Optional mesh logger for span closure and export outcomes.
  */
 export const endRequestSpan = async (
   request: TraceableRequest,
   outcome: { errors?: ReadonlyArray<{ message?: string }> },
   secrets: Record<string, string>,
-  logger?: { warn: (message: string) => void },
+  logger?: MeshLogger,
 ): Promise<void> => {
   const traceRegistry = getTraceRegistry();
   const requestTrace = traceRegistry.get(request);
-  if (!requestTrace) return;
+  if (!requestTrace) {
+    logger?.warn('[endRequestSpan] Skipped: no request span available');
+    return;
+  }
   traceRegistry.delete(request);
   requestTrace.request.endMs = Date.now();
   if (outcome.errors?.length) {
     requestTrace.request.error = outcome.errors[0]?.message || 'GraphQL error';
     requestTrace.request.attributes['graphql.error.count'] = outcome.errors.length;
   }
+  logger?.log(
+    `[endRequestSpan] Request span closed (GraphQL errors=${outcome.errors?.length ?? 0})`,
+  );
   const exportEndpoint = secrets[OTEL_ENDPOINT_SECRET]?.trim();
-  if (!exportEndpoint || !requestTrace.sampled) return;
+  if (!exportEndpoint) {
+    logger?.log('[endRequestSpan] OTLP export skipped: no endpoint configured');
+    return;
+  }
+  if (!requestTrace.sampled) {
+    logger?.log('[endRequestSpan] OTLP export skipped: trace is not sampled');
+    return;
+  }
   try {
     const exportHeaders = new Headers(parseHeaderList(secrets[OTEL_HEADERS_SECRET]));
     exportHeaders.set('Content-Type', 'application/json');
+    logger?.log('[endRequestSpan] Exporting request span via OTLP');
     const exportResponse = await fetch(exportEndpoint, {
       method: 'POST',
       headers: exportHeaders,
@@ -332,12 +347,14 @@ export const endRequestSpan = async (
     });
     if (!exportResponse.ok) {
       logger?.warn(
-        `[tracing] OTLP export failed: ${exportResponse.status} ${exportResponse.statusText}`,
+        `[endRequestSpan] OTLP export failed: ${exportResponse.status} ${exportResponse.statusText}`,
       );
+    } else {
+      logger?.log('[endRequestSpan] OTLP export completed');
     }
   } catch (err) {
     logger?.warn(
-      `[tracing] OTLP export error: ${err instanceof Error ? err.message : String(err)}`,
+      `[endRequestSpan] OTLP export error: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 };

@@ -297,7 +297,7 @@ describe('request-only mesh tracing', () => {
   });
 
   it.each([new Error('down'), 'down'])('logs export exceptions %p', async (failure) => {
-    for (const logger of [{ warn: jest.fn() }, undefined]) {
+    for (const logger of [{ log: jest.fn(), warn: jest.fn(), error: jest.fn() }, undefined]) {
       fetchSpy.mockRejectedValueOnce(failure);
       const request = requestOf();
       startRequestSpan(request);
@@ -307,7 +307,7 @@ describe('request-only mesh tracing', () => {
   });
 
   it('logs non-success export responses without failing requests', async () => {
-    const logger = { warn: jest.fn() };
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
     fetchSpy.mockResolvedValue(new Response(null, { status: 502, statusText: 'Bad Gateway' }));
     for (const currentLogger of [logger, undefined]) {
       const request = requestOf();
@@ -315,6 +315,54 @@ describe('request-only mesh tracing', () => {
       await endRequestSpan(request, {}, secrets, currentLogger);
     }
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('502 Bad Gateway'));
+  });
+
+  it('logs unmatched completions without reporting export success', async () => {
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    await endRequestSpan(requestOf(), {}, secrets, logger);
+    expect(logger.warn).toHaveBeenCalledWith('[endRequestSpan] Skipped: no request span available');
+    expect(logger.log).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{}, '01', '[endRequestSpan] OTLP export skipped: no endpoint configured'],
+    [secrets, '00', '[endRequestSpan] OTLP export skipped: trace is not sampled'],
+  ])('logs expected export skips for %p, sampled %s', async (config, flags, message) => {
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const request = requestOf({ traceparent: `00-${TRACE_ID}-${PARENT_ID}-${flags}` });
+    startRequestSpan(request);
+    await endRequestSpan(request, {}, config, logger);
+    expect(logger.log).toHaveBeenCalledWith(
+      '[endRequestSpan] Request span closed (GraphQL errors=0)',
+    );
+    expect(logger.log).toHaveBeenCalledWith(message);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('logs successful export and error count without dumping payload or configuration', async () => {
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const request = requestOf({
+      traceparent: `00-${TRACE_ID}-${PARENT_ID}-01`,
+      baggage: 'page.type=cart',
+    });
+    startRequestSpan(request);
+    await endRequestSpan(
+      request,
+      { errors: [{ message: 'private-error' }] },
+      {
+        OTEL_TRACES_ENDPOINT: 'https://collector.test/v1/traces',
+        OTEL_TRACES_HEADERS: 'authorization=private-token',
+      },
+      logger,
+    );
+    expect(logger.log.mock.calls).toEqual([
+      ['[endRequestSpan] Request span closed (GraphQL errors=1)'],
+      ['[endRequestSpan] Exporting request span via OTLP'],
+      ['[endRequestSpan] OTLP export completed'],
+    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('serializes OTLP attribute types and nanosecond timestamps', () => {

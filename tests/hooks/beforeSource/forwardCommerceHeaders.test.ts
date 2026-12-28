@@ -1,6 +1,48 @@
 import { forwardCommerceHeaders } from '../../../src/hooks/beforeSource';
 
 describe('forwardCommerceHeaders', () => {
+  it('logs only the forwarded count, never sensitive header names or values', () => {
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const headers = {
+      authorization: 'private-shopper-token',
+      'x-api-key': 'private-api-key',
+      cookie: 'private-cookie',
+      store: 'private-store',
+    };
+    expect(forwardCommerceHeaders({ context: { headers, logger } }).data?.request.headers).toEqual({
+      authorization: headers.authorization,
+      'x-api-key': headers['x-api-key'],
+      store: headers.store,
+    });
+    expect(logger.log.mock.calls).toEqual([
+      ['[forwardCommerceHeaders] Forwarded 3 Commerce headers'],
+    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { request: {} }])('warns when no client headers are available: %p', (context) => {
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    expect(
+      forwardCommerceHeaders({ context: { ...context, logger } }).data?.request.headers,
+    ).toEqual({});
+    expect(logger.warn).toHaveBeenCalledWith(
+      '[forwardCommerceHeaders] No client headers available; forwarding empty map',
+    );
+    expect(logger.log).toHaveBeenCalledWith(
+      '[forwardCommerceHeaders] Forwarded 0 Commerce headers',
+    );
+  });
+
+  it('logs an explicit empty header map as a normal outcome', () => {
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    forwardCommerceHeaders({ context: { headers: {}, logger } });
+    expect(logger.log).toHaveBeenCalledWith(
+      '[forwardCommerceHeaders] Forwarded 0 Commerce headers',
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it('forwards headers without trace propagation', () => {
     const context = {
       headers: {

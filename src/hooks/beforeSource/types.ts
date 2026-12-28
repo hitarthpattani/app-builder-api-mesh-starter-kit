@@ -44,6 +44,9 @@ export type HeaderCollection =
  * No tracing state or authentication secrets are required.
  */
 export interface ForwardCommerceHeadersContext {
+  /** Optional request logger for forwarding outcomes, never header values. */
+  logger?: HookContext['logger'];
+
   /**
    * Preferred client headers supplied by the mesh context.
    * An explicitly empty map prevents fallback to raw request headers.

@@ -228,17 +228,20 @@ export const traceRequestStart = ({
 }: {
   context: HookContext;
 }): TracePropagationHeaders => {
-  if (!context.request) {
-    context.logger?.warn('[tracing] beforeAll skipped: no request available');
+  const { request, params, logger } = context;
+  if (!request) {
+    logger?.warn('[traceRequestStart] Skipped: no request available');
   } else {
     try {
-      const requestTrace = startRequestSpan(context.request, context.params);
-      const propagationHeaders = buildTracePropagationHeaders(context.request, requestTrace);
+      logger?.log('[traceRequestStart] Preparing request span and propagation headers');
+      const requestTrace = startRequestSpan(request, params);
+      const propagationHeaders = buildTracePropagationHeaders(request, requestTrace);
       requestTrace.propagationHeaders = propagationHeaders;
+      logger?.log('[traceRequestStart] Request span and propagation headers prepared');
       return propagationHeaders;
     } catch (err) {
-      context.logger?.warn(
-        `[tracing] beforeAll failed: ${err instanceof Error ? err.message : String(err)}`,
+      logger?.warn(
+        `[traceRequestStart] Failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -254,13 +257,16 @@ export const traceRequestStart = ({
  * @returns Token and trace context headers on success, or the authentication error.
  */
 export const beforeAll = async ({ context }: { context: HookContext }): Promise<HookResponse> => {
+  const { logger } = context;
+  logger?.log('[beforeAll] Composing tracing and authentication headers');
   const propagationHeaders = traceRequestStart({ context });
   try {
     const authenticationHeaders = await commerceApiAuth({ context });
+    logger?.log('[beforeAll] Tracing and authentication headers composed');
     return successWithHeaders({ ...authenticationHeaders, ...propagationHeaders });
   } catch (err) {
     const message = errorMessage(err);
-    context.logger?.error(`[commerceApiAuth] ${message}`);
+    logger?.error(`[beforeAll] Commerce API auth failed: ${message}`);
     return {
       status: 'ERROR',
       message: `Commerce API auth failed: ${message}`,
